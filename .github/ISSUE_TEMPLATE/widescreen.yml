@@ -1,0 +1,63 @@
+name: Problem with a wider or taller picture
+description: Something is drawn wrong, missing, slow or crashes with an Aspect ratio other than 16:9
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This branch covers the games below, in these versions only. Requests for other games are not planned.
+        Never attach game files, keys or anything extracted from a game. Screenshots and logs are fine.
+  - type: dropdown
+    id: game
+    attributes:
+      label: Game and version
+      options:
+        - "Breath of the Wild 1.9.0"
+        - "Tears of the Kingdom 1.4.3"
+        - "Animal Crossing: New Horizons 3.0.3"
+        - "ŌKAMI HD 1.0.0"
+        - "Ocarina of Time (Switch 2) 1.1.1 or 1.1.3"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Where in the game, what you did and what you saw. A screenshot helps most.
+    validations:
+      required: true
+  - type: dropdown
+    id: at169
+    attributes:
+      label: Does it also happen at 16:9?
+      options:
+        - "No, only with the wider or taller picture"
+        - "Yes, at 16:9 too"
+        - "Not tried"
+    validations:
+      required: true
+  - type: input
+    id: screen
+    attributes:
+      label: Screen size and Aspect ratio setting
+      placeholder: "3440x1440, Match screen, full screen"
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac and macOS version
+      placeholder: "M4 Pro, macOS 27.2"
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit you built from
+      description: "`git rev-parse --short HEAD` in your checkout."
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: "Optional. `~/Library/Logs/nxnative/<title ID>.log`, dragged in as a file. It holds your user name in paths."
