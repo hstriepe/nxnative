@@ -53,19 +53,24 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 | `build` → `engine` | `fixed` | Halley audio output readiness | race | kept: the base game has a different implementation. This cut covers the verified update | checked: Wargroove 2.1.7: failing and successful starts traced through both sides of StartAudioOut | 1 | [Wargroove](../../dm/games/01000F0002BB6000/README.md) | the audio worker relies on its engine-owned started flag. A host audio API cannot publish that flag for the engine |
 | `build` → `game` | `fixed` | 60 fps frame step (112 sites) | frame rate | kept: 1.0.1 (2019) is the last update; a function match would serve no other build of this game | checked: nso_fnmap of its 112 sites into those four mains (2026-11-09) | 1 | [ASTRAL CHAIN](../../dm/games/01007300020FA000/README.md) | the game's own clock and timers (a community 60 fps mod on the host's frame step). PlatinumGames' other games do not share them: none of its 15 functions has an exact match in Bayonetta, Bayonetta 2, Bayonetta 3 or NieR:Automata |
 | `build` → `game` | `fixed` | Hagi coroutine stack region 1 GB → 64 MB | memory | kept: 1.1.4 is the last update; a match over Hagi would serve no other build of this game | checked: the final build 1.1.4 (the only one the profile packs), 2026-11-04 | 1 | [Super Mario 3D All-Stars: Super Mario Sunshine](../../dm/games/010049900F546002/README.md) | a size inside Hagi's own code: nothing the host sees tells a 1 GB reservation it can shrink from one it cannot |
+| `build` → `game` | `fixed` | screen aspect, HUD and captures | rendering | kept: the render sites and vtables have only been verified at their 1.9.0 addresses | checked: 40 graphics sites in the 1.9.0 executable | 1 | [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md) | these stubs use the game's render passes, layout methods and vtables |
+| `build` → `game` | `fixed` | screen shape: the window, the render size and the virtual screen's width (DM_SCREEN_ASPECT, wider than 16:9) | rendering | kept: the base game is the only build (no update exists); 15 sites in 9 functions to fingerprint for a build that may not come | judgement | 1 | [ŌKAMI HD](../../dm/games/0100276009872000/README.md) | the output size is the host's, but the window's fixed size, the resolution table and the 680-unit virtual screen are constants in this build's code |
 
 ## Fingerprint watch list
 
-High-fanout (4+ functions) or multi-variant (3+ variants) exact-fingerprint patch groups across `dm/games/*/patches.py`, [sdk_patches.py](../../dm/tools/sdk_patches.py) and [engine_patches.py](../../dm/tools/engine_patches.py), sorted by functions × variants. Across all patch files: 5 `fixed` (`build`-bound) patches, 48 `fingerprint` / `fingerprint + find` groups (20 already carrying multiple variants), and 84 `structural` groups. These are not automatically wrong — a 1-function fingerprint on a finished game is fine — but high-fanout or actively updated titles here are the best candidates for structural locators.
+High-fanout (4+ functions) or multi-variant (3+ variants) exact-fingerprint patch groups across `dm/games/*/patches.py`, [sdk_patches.py](../../dm/tools/sdk_patches.py) and [engine_patches.py](../../dm/tools/engine_patches.py), sorted by functions × variants. Across all patch files: 7 `fixed` (`build`-bound) patches, 50 `fingerprint` / `fingerprint + find` groups (20 already carrying multiple variants), and 83 `structural` groups. These are not automatically wrong — a 1-function fingerprint on a finished game is fine — but high-fanout or actively updated titles here are the best candidates for structural locators.
 
 | Locator | Functions | Variants | Patch | Where |
 |---|---:|---:|---|---|
+| `fingerprint + find` | 31 | 1 | frame ratio from the host's step | [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) |
+| `fingerprint + find` | 18 | 1 | 60 fps frame step and render scale | [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md) |
 
 ## Summary
 
 | Game | Cuts | Gates | Frame-step and stub sites | Function-matched rules | Host rows | Binding | Locator |
 |---|---|---|---|---|---|---|---|
 | [Advance Wars 1+2: Re-Boot Camp](#advance-wars-12-re-boot-camp) | 0 | 0 | 0 | 1 | 0 | `game` | `fingerprint` |
+| [Animal Crossing: New Horizons](#animal-crossing-new-horizons) | 0 | 0 | 18 | 0 | 0 | `game` | `structural` |
 | [ASTRAL CHAIN](#astral-chain) | 0 | 0 | 112 | 0 | 0 | `build` → `game` | `fixed` |
 | [Atelier Lydie & Suelle: The Alchemists and the Mysterious Paintings DX](#atelier-lydie--suelle-the-alchemists-and-the-mysterious-paintings-dx) | 0 | 0 | 0 | 1 | 0 | `game` | `structural` |
 | [Atelier Yumia: The Alchemist of Memories & the Envisioned Land](#atelier-yumia-the-alchemist-of-memories--the-envisioned-land) | 0 | 0 | 0 | 1 | 0 | `game` | `structural` |
@@ -144,10 +149,10 @@ High-fanout (4+ functions) or multi-variant (3+ variants) exact-fingerprint patc
 | [The Great Ace Attorney Chronicles](#the-great-ace-attorney-chronicles) | 0 | 0 | 0 | 1 | 0 | `game` | `fingerprint` (3 fns) |
 | [The Legend of Heroes: Trails from Zero](#the-legend-of-heroes-trails-from-zero) | 0 | 0 | 0 | 1 | 0 | `game` → `engine` | `structural` |
 | [The Legend of Heroes: Trails into Reverie](#the-legend-of-heroes-trails-into-reverie) | 0 | 0 | 0 | 1 | 0 | `game` | `fingerprint` (2 variants) |
-| [The Legend of Zelda: Breath of the Wild](#the-legend-of-zelda-breath-of-the-wild) | 0 | 0 | 16 | 0 | 0 | `game` ×2 | `structural` |
+| [The Legend of Zelda: Breath of the Wild](#the-legend-of-zelda-breath-of-the-wild) | 0 | 0 | 76 | 0 | 0 | `game` ×2, `build` → `game` | `structural`, `fixed` |
 | [The Legend of Zelda: Link's Awakening](#the-legend-of-zelda-links-awakening) | 0 | 0 | 0 | 1 | 0 | `game` | `structural` |
-| [The Legend of Zelda: Ocarina of Time](#the-legend-of-zelda-ocarina-of-time) | 0 | 0 | 4 | 3 | 0 | `game` ×6 | `structural` |
-| [The Legend of Zelda: Tears of the Kingdom](#the-legend-of-zelda-tears-of-the-kingdom) | 0 | 0 | 16 | 0 | 0 | `game` ×2 | `structural` |
+| [The Legend of Zelda: Ocarina of Time](#the-legend-of-zelda-ocarina-of-time) | 0 | 0 | 4 | 3 | 0 | `game` ×7 | `structural`, `fingerprint + find` (31 fns) |
+| [The Legend of Zelda: Tears of the Kingdom](#the-legend-of-zelda-tears-of-the-kingdom) | 0 | 0 | 16 | 0 | 0 | `game` ×2 | `structural`, `fingerprint + find` (18 fns) |
 | [Tomodachi Life: Living the Dream](#tomodachi-life-living-the-dream) | 0 | 0 | 1 | 0 | 0 | `game` | `structural` |
 | [Trails in the Sky 1st Chapter](#trails-in-the-sky-1st-chapter) | 0 | 0 | 0 | 1 | 0 | `game` → `engine` | `structural` |
 | [Trails in the Sky 1st Chapter (Asia)](#trails-in-the-sky-1st-chapter-asia) | 0 | 0 | 0 | 1 | 0 | `game` → `engine` | `structural` |
@@ -160,7 +165,7 @@ High-fanout (4+ functions) or multi-variant (3+ variants) exact-fingerprint patc
 | [Xenoblade Chronicles 3](#xenoblade-chronicles-3) | 0 | 0 | 2 | 1 | 0 | `game` ×2 | `structural` |
 | [Xenoblade Chronicles X: Definitive Edition](#xenoblade-chronicles-x-definitive-edition) | 0 | 0 | 1 | 1 | 0 | `game` ×2 | `structural` |
 | [Yakuza Kiwami](#yakuza-kiwami) | 0 | 0 | 0 | 1 | 0 | `game` | `fingerprint` (2 variants) |
-| [ŌKAMI HD](#ōkami-hd) | 0 | 0 | 0 | 1 | 0 | `game` | `fingerprint` (2 fns) |
+| [ŌKAMI HD](#ōkami-hd) | 0 | 0 | 15 | 1 | 0 | `build` → `game`, `game` | `fingerprint` (2 fns), `fixed` |
 
 ## Games
 
@@ -171,6 +176,14 @@ High-fanout (4+ functions) or multi-variant (3+ variants) exact-fingerprint patc
 - **`game`**, frame rate, at goal, checked: 1.0.0 selector disassembly, stock and patched Troop Orders on Mac, rewrite with a synthetic build ID: Advance Wars battle map renders at 60 fps. Advance Wars chooses to render every second Unity update in its map mode. The host sees a one-refresh present interval, and Unity honors the requested render interval.
 
 - **function-matched** (`fingerprint`, `main` of builds without CUTS): Advance Wars battle map renders at 60 fps: 1 function, 1 cut
+
+### Animal Crossing: New Horizons
+
+[Animal Crossing: New Horizons](../../dm/games/01006F8002326000/README.md), `01006F8002326000`, [patches.py](../../dm/games/01006F8002326000/patches.py).
+
+- **`game`**, rendering, at goal, checked: exact stub parity verified on 3.0.3 (ff1d1c05670db602); 1.0.0 (7fc1baff976aeca4) predates the Switch 2 / 3.0 display table layout: screen shape: the sizes, the view, the layouts' projection and their edge widgets (DM_SCREEN_ASPECT). Located structurally across SetProjectionMtx, Pane::Calculate/DrawSelf, UI size tables, DrawInfo, cameras, and (a wider screen) the scissors and captures
+
+- **anchored frame step** (`structural`, `main` of builds without FRAME_STEP): screen shape: the sizes, the view, the layouts' projection and their edge widgets (DM_SCREEN_ASPECT): nn::ui2d::DrawInfo::SetProjectionMtx, Pane::Calculate/DrawSelf, resolution table, cameras, UI size sites, Scissor::Draw, the game ScissorPane and CapturePane, its sites checked in each build's code; on the reviewed builds `+0x40`, `+0x18470`, `+0x206ac`, `+0x364a80`, `+0x364a94`, `+0x368bc8`, `+0x368c74`, `+0x368cd4`, `+0x54385c`, `+0x5438a8`, `+0x12c2e00`, `+0x12c2e2c`, `+0x2f69d60`, `+0x2f69d9c`, `+0x2f6f3fc`, `+0x2f6f464`, `+0x36056a0`, `+0x37cb7e8` in it; launcher capabilities: SCREEN_ASPECT
 
 ### ASTRAL CHAIN
 
@@ -980,7 +993,76 @@ High-fanout (4+ functions) or multi-variant (3+ variants) exact-fingerprint patc
 
 - **`game`**, frame rate, at goal, checked: 1.9.0 matches all 14 timing edits structurally (bit-exact with prior fingerprints); 1.0.0 fails closed; 0 false positives across 32 other local Switch mains: native interval controller and whole-vsync frame step. The native interval floor, ksys::VFR, menu repeat, and Havok deactivation pacing belong to this game's 60 fps frame step (no other supported 30->60 fps title on the drive shares Havok 2014's hkpWorld). The host supplies whole-vsync steps through the shared state page
 - **`game`**, rendering, at goal, checked: 1.9.0 matches both render-scale sites structurally (bit-exact with prior 1.9.0 fixed stubs); 1.0.0 fails closed; 0 false positives across 31 non-BotW local Switch mains (also matches BotW Switch 2 Edition): render scale. These stubs hook the game's dynamic-resolution apply block, anchored structurally on uking_dynamic_resolution_ratio
+- **`build` → `game`**, rendering, kept: the render sites and vtables have only been verified at their 1.9.0 addresses, checked: 40 graphics sites in the 1.9.0 executable: screen aspect, HUD and captures. These stubs use the game's render passes, layout methods and vtables
 
+- **1.9.0 `main`** `cd57b23f…` ([patches.py:1521](../../dm/games/01007EF00011E000/patches.py#L1521))
+  <details><summary>60 stub sites</summary>
+
+  - stub `+0x27ae0`: Pane::Calculate: a HUD widget at the edge moved to the taller screen's edge with its children, full-screen backgrounds stretched (duo_anchor.c)
+  - stub `+0x2df28`: projected texture fitted to the layout: a pane as tall as the taller screen maps its whole height
+  - stub `+0xc61ef4`: output size static, nnMain: 1920x1080 → the host's height or width
+  - stub `+0xc61f28`: output size static, nnMain (second path)
+  - stub `+0xc61f5c`: layout size static, nnMain: 1280x720 → the host's layout height or width
+  - stub `+0xde85c0`: 1280.0 with 720.0 (screen position in layout space)
+  - stub `+0xde85dc`: 720.0 with 1280.0 (screen position in layout space)
+  - stub `+0xdea05c`: 1280.0 with 720.0 (screen position / layout size)
+  - stub `+0xdea070`: 720.0 with 1280.0 (screen position / layout size)
+  - stub `+0xdea650`: 1280.0 with 720.0
+  - stub `+0xdea678`: 720.0 with 1280.0
+  - stub `+0xdf19a4`: 1280.0: output size / layout size (the layout scale)
+  - stub `+0xdf19ac`: 720.0: output size / layout size (the layout scale)
+  - stub `+0xe27b44`: 720.0 stored with 1280.0
+  - stub `+0xe27b64`: 1280.0 stored with 720.0 (a pane's width, scaled)
+  - stub `+0xe27b90`: 1280.0 x 720.0 float pair stored as a pane's size: the layout width
+  - stub `+0xe27ba4`: 1280.0 stored with 720.0 (the second pane's width)
+  - stub `+0xeb48b8`: sead::PerspectiveProjection fovy widened for a view of the screen's ratio (more above and below, 16:9 sides), stored widened
+  - stub `+0xeb4968`: sead::PerspectiveProjection fovy widened for a view of the screen's ratio (more above and below, 16:9 sides), stored widened
+  - stub `+0xeb49d0`: sead::PerspectiveProjection fovy widened for a view of the screen's ratio (more above and below, 16:9 sides), stored widened
+  - stub `+0xeb4a50`: PerspectiveProjection matrix: the HUD camera (16:9, near 1, far 10000) takes the screen's ratio and a widened vertical angle
+  - stub `+0xef1388`: 1280x720 in a descriptor
+  - stub `+0xf59b2c`: capture pane Calculate: a full-screen capture made as tall as the screen (duo_anchor.c)
+  - stub `+0xf5a0dc`: capture: the screen's layout height instead of the layout file's 720 (texture size, copied rect)
+  - stub `+0xf5a4b8`: capture: the screen's layout height instead of the layout file's 720 (texture size, copied rect)
+  - stub `+0xf60cc0`: capture pane Calculate: a full-screen capture made as tall as the screen (duo_anchor.c)
+  - stub `+0xf660fc`: capture: the screen's layout height instead of the layout file's 720 (texture size, copied rect)
+  - stub `+0xf66118`: capture: the screen's layout height instead of the layout file's 720 (texture size, copied rect)
+  - stub `+0xf66334`: capture: the screen's layout height instead of the layout file's 720 (texture size, copied rect)
+  - stub `+0xf6e77c`: 1280.0 with 720.0 (screen position)
+  - stub `+0xf6e798`: 720.0 with 1280.0 (screen position)
+  - stub `+0xf75ba4`: screen copy into a 16:9 picture (camera photo): the screen's middle 16:9 band, not the whole taller screen squashed into it
+  - stub `+0x1008170`: 1280.0 with 720.0 passed as a layout size
+  - stub `+0x100817c`: 720.0 with 1280.0 passed as a layout size
+  - stub `+0x1059730`: 1280x720 layout size of an object
+  - stub `+0x106bb6c`: 1280x720 default sizes of a layer
+  - stub `+0x10ee094`: main camera fovy getter: widened like the projection (culling tests)
+  - stub `+0x10ee0cc`: main camera fovy getter in degrees: widened like the projection
+  - stub `+0x12618c4`: output size static, its getter
+  - stub `+0x1261920`: layout size static, its getter
+  - stub `+0x12660cc`: docked display width and 3D view width (1920.0, 1600.0)
+  - stub `+0x12660d4`: docked display size 1920x1080
+  - stub `+0x12660f0`: docked viewport height 1080
+  - stub `+0x1266104`: docked viewport width 1920
+  - stub `+0x126611c`: handheld display width and 3D view width (1280.0 twice)
+  - stub `+0x1266124`: handheld display size 1280x720
+  - stub `+0x1266134`: scaled display height 720.0
+  - stub `+0x1266140`: scaled display width 1280.0
+  - stub `+0x1266180`: handheld viewport width 1280
+  - stub `+0x1266188`: handheld viewport height 720
+  - stub `+0x12661cc`: 1280.0 over the 3D view's width (0.8 docked): the layout width over the wider view's
+  - stub `+0x1266208`: the docked 3D view's full width 1600.0 (resolution scale)
+  - stub `+0x1266210`: the handheld 3D view's full width 1280.0 (resolution scale)
+  - stub `+0x126686c`: scale apply block taken every frame when the host render scale is not 1.0
+  - stub `+0x1266880`: 3D view scale = the host render scale (1.0 = the game's dynamic resolution)
+  - stub `+0x1266918`: the docked 3D view's full width 1600.0 (resolution scale, second place)
+  - stub `+0x1266920`: the handheld 3D view's full width 1280.0 (resolution scale, second place)
+  - stub `+0x127a2f8`: map footprint trail: its viewport and projection at the 720 pane's half-height, not the taller frame's
+  - stub `+0x13f9704`: 1280x720 passed as a size
+  - stub `+0x1544644`: 720.0 with 1280.0
+
+  </details>
+
+  - render scale stub (the launcher offers DM_RENDER_SCALE)
+  - launcher capabilities: SCREEN_ASPECT
 - **anchored frame step** (`structural`, `main` of builds without FRAME_STEP): VFR frame step: the one function that calls `_ZN2nn2oe25TryPopNotificationMessageEPj`, its sites checked in each build's code; on the reviewed builds `+0x144`, `+0x19c` in it (update: `+0x0`; interval_floor: `+0x50`, `+0x100`, `+0x104`, `+0x13c`, `+0x188`; setter: `+0x0`; menu: `+0x98`; world_st: `+0x238`; world_mt: `+0x410`; body_free: `+0xb8c`; body_constr: `+0x74c`)
 - **anchored stub** (`structural`, `main` of builds without STUBS): render scale: references uking_dynamic_resolution_ratio, on the reviewed builds `+0x188`, `+0x19c` in it
 
@@ -1002,11 +1084,12 @@ High-fanout (4+ functions) or multi-variant (3+ variants) exact-fingerprint patc
 - **`game`**, frame rate, at goal, checked: 1.0.0 and v131072 mains: structural locator matches uniquely (1.0.0 main+0x6b5900 +0x108, 1.1.1 main+0x6e6be0 +0xe4, byte-identical on 1.1.1); 1.1.3 main+0x6a3f30 +0x108 verified in PR #4018 (2026-12-12), structural match on 1.1.3 pending retest; stub in ticks of 1/120 s run natively in test_frame_ratio_stub.py: frame ratio from the host's step. The game's own frame-ratio division, located structurally by its 30/60 fcsel+fdiv pattern with x16/x17 and forward s0-liveness checks so updates that reorder code or globals still match
 - **`game`**, rendering, at goal, checked: 1.0.0 and v131072 mains: structural locator matches uniquely (1.0.0 main+0x7e8920/0x7e7de0, 1.1.1 main+0x8065e0/0x805aa0, byte-identical on 1.1.1); 1.1.3 main+0x7e27c0/0x7e1c80 verified in PR #4018, structural match on 1.1.3 pending retest; 30 fps threshold scaling checked in test_ocarina_drs.py and in play on M2 Air (PR #1954): dynamic resolution: full size, or a climb on the load measured at each level. The game's own dynamic-resolution leaf level function and its unique twice-calling update, located structurally with controller-field (+0x8, +0x10, +0x174, +0x1a0) checks so updates still match; switchable (DM_DYNAMIC_RESOLUTION)
 - **`game`**, rendering, at goal, checked: 1.0.0 and v131072 mains: structural locator matches uniquely (1.0.0 main+0x317be20 +0xcd4/+0xd38 [x20,#0xe54], 1.1.1 main+0x31d3200 +0xce4/+0xd48 [x20,#0xe5c], byte-identical on 1.1.1); 1.1.3 main+0x31a72a0 +0xcdc/+0xd40 [x20,#0xe5c] verified in PR #4018, structural match on 1.1.3 pending retest; stubs executed on ARM64 in test_ocarina_drs.py: render scale: the 3D views at a fraction of the game's own size (DM_RENDER_SCALE). The game's own view-size update (unique caller of the dynamic-resolution update), located structurally with its status ubfx, final scale store register/offset and forward s0-liveness verified so site shifts and field-offset changes survive updates
+- **`game`**, rendering, at goal, checked: v131072 and 1.1.3 mains: all 18 functions verified per fingerprint set with free-register scans and UIL archive parity (1.1.1 2026-11-23, 1.1.3 PR #4018 2026-12-12); executed on ARM64 in test_ocarina_screen_shape.py; physical iPad/iPhone retest pending: screen shape: taller render targets, cameras, Layout2 panes and a 16:9 movie viewport (DM_SCREEN_ASPECT). The game's own display setup, camera, pane and movie code; installed together as an optional verified fingerprint set inside the anchored frame-step rule so an unmatched update still keeps frame step, dynamic resolution and render scale. Indexed pane edits verify the authored name, class and dimensions they use
 
 - **anchored cut** (`structural`, `main` of builds without CUTS): movie pictures a frame: up to 2, the constructor's value for an argument of 2 or more, whatever its caller passes (1): its image-anchored locator
 - **anchored cut** (`structural`, `main` of builds without CUTS): movie update cap: 3 pictures a frame, the frame step's largest hold, in place of the limit (2), which also sizes the decoder pipeline: its image-anchored locator
 - **anchored cut** (`structural`, `main` of builds without CUTS): movie frame: the pictures the player has taken (its +0xc), not 1 more for each frame drawn: its image-anchored locator
-- **anchored frame step** (`structural`, `main` of builds without FRAME_STEP): frame ratio from the host's step: frame-ratio division and DRS / render-scale call chain, its sites checked in each build's code; on the reviewed builds `+0xe4` in it (dynamic resolution: `+0x0`; render scale: `+0xce4`, `+0xd48`); `+0x108` in it (dynamic resolution: `+0x0`; render scale: `+0xcdc`, `+0xd40`); `+0x108` in it (dynamic resolution: `+0x0`; render scale: `+0xcd4`, `+0xd38`); launcher capabilities: DYNAMIC_RESOLUTION, FRAME_STEP_120
+- **anchored frame step** (`fingerprint + find`, `main` of builds without FRAME_STEP): frame ratio from the host's step: frame-ratio division, DRS call chain and optional screen-shape tables, its sites checked in each build's code; on the reviewed builds `+0xe4` in it (dynamic resolution: `+0x0`; render scale: `+0xce4`, `+0xd48`); `+0x108` in it (dynamic resolution: `+0x0`; render scale: `+0xcdc`, `+0xd40`); `+0x108` in it (dynamic resolution: `+0x0`; render scale: `+0xcd4`, `+0xd38`); launcher capabilities on matching builds: DYNAMIC_RESOLUTION, FRAME_STEP_120, SCREEN_ASPECT
 
 ### The Legend of Zelda: Tears of the Kingdom
 
@@ -1015,7 +1098,7 @@ High-fanout (4+ functions) or multi-variant (3+ variants) exact-fingerprint patc
 - **`game`**, frame rate, at goal, checked: 1.4.3 main: all six functions located uniquely and rewritten byte-identical to the former fingerprinted rule; 1.0.0 main (different interval-based timing object): fails closed cleanly with no state page; 1.4.2's nine sites and x25/s9 fade registers verified against PR #793 disassembly and synthetic image tests; 1.5.0 main: all six functions, five of them at the addresses of FPSLocker's config, plus the inlined copy of the menu fade, every rewritten site emulated: 60 fps frame step and render scale. The game's own 1.4.x timing object, anchored on the one caller of nn::oe::TryPopNotificationMessage (which calls the frame step directly) and locating all six functions and their registers structurally with full code checks, so updates that move code or reallocate registers (such as 1.4.2's D-pad fade using x25/s9 vs 1.4.3's x24/s10) match without per-build addresses or whole-function fingerprints; no engine sibling shares the code (BotW, SMO, MK8D, ACNH, Splatoon 2 / 3, Kirby, Mario Party, Ocarina, Smash, Metroid Dread, Origami King: no exact match, 2026-11-09)
 - **`game`**, race, at goal, checked: 1.4.3 main: all seven functions (ModelComponent::tryFinalize, ModelUnit::isRenderFinished, InstancedModel::isRenderFinished, ScreenPicker::read, ScreenPicker::registerCallback, GameModelController::tryFinalize, PreActorModelHandle::freeWrapper) located uniquely and verified by full patch_nso.py rewrite, stub disassembly, and synthetic image tests; 1.5.0 main: the same seven, ModelComponent::tryFinalize's loop closed by b.eq out; b loop instead of b.ne loop, the other six at the same offsets in their functions and the same ScreenPicker layout, every rewritten site emulated: screen-pick model finalization lifetime. Fixes a guest use-after-free in TotK's Ultrahand/Recall ScreenPicker (issues #2155, #4232): ModelComponent::tryFinalize, ModelUnit::isRenderFinished and InstancedModel::isRenderFinished (GameModelController bit-8 path) only wait 1 frame while ScreenPicker reads GameModelController->0x20 back during frame F+2 render (consumed by BaseProcExecutor on frame F+3, and leaving the readback slot non-zero); ScreenPicker::registerCallback sets skip_frames=2 instead of 3 on unzeroed circular-ring slots so update(F1) reads the unwritten ping-pong slot; and neither GameModelController::tryFinalize nor PreActorModelHandle::freeWrapper scrubs ScreenPicker #0 callbacks and readback_buf[]; located structurally across all seven functions without fixed addresses or whole-function fingerprints; Ultrahand/Recall Analyze pick path is specific to TotK
 
-- **anchored frame step** (`structural`, `main` of builds without FRAME_STEP): 60 fps frame step and render scale: the one function that calls `_ZN2nn2oe25TryPopNotificationMessageEPj`, its sites checked in each build's code; on the reviewed builds `+0x34`, `+0x4c` in it (frame step: `+0x18`; game step reader 2: `+0x4c`, `+0x58`; menu fade: `+0x130`; swapchain argument: `+0x1a4`; view render size: `+0x9c`, `+0x15c`); `+0x34`, `+0x4c`, `+0x15b110` in it (frame step: `+0x18`; game step reader 2: `+0x4c`, `+0x58`; menu fade: `+0x128`; swapchain argument: `+0x1a4`; view render size: `+0x9c`, `+0x15c`)
+- **anchored frame step** (`fingerprint + find`, `main` of builds without FRAME_STEP): 60 fps frame step and render scale: the one function that calls `_ZN2nn2oe25TryPopNotificationMessageEPj`, its sites checked in each build's code; on the reviewed builds `+0x34`, `+0x4c` in it (frame step: `+0x18`; game step reader 2: `+0x4c`, `+0x58`; menu fade: `+0x130`; swapchain argument: `+0x1a4`; view render size: `+0x9c`, `+0x15c`); `+0x34`, `+0x4c`, `+0x15b110` in it (frame step: `+0x18`; game step reader 2: `+0x4c`, `+0x58`; menu fade: `+0x128`; swapchain argument: `+0x1a4`; view render size: `+0x9c`, `+0x15c`)
 - **anchored stub** (`structural`, `main` of builds without STUBS): screen-pick model finalization lifetime: ModelComponent::tryFinalize max(last_drawn_frame) vs gsys frame counter, on the reviewed builds `+0x84` in it (model unit render finished: `+0x48`; instanced model render finished: `+0xdc`; screen picker read: `+0x1e8`; screen picker register callback: `+0xe4`; game model controller try finalize: `+0x40`; pre actor model free wrapper: `+0x40`); `+0x8c` in it (model unit render finished: `+0x48`; instanced model render finished: `+0xdc`; screen picker read: `+0x1e8`; screen picker register callback: `+0xe4`; game model controller try finalize: `+0x40`; pre actor model free wrapper: `+0x40`)
 
 ### Tomodachi Life: Living the Dream
@@ -1127,8 +1210,31 @@ High-fanout (4+ functions) or multi-variant (3+ variants) exact-fingerprint patc
 
 [ŌKAMI HD](../../dm/games/0100276009872000/README.md), `0100276009872000`, [patches.py](../../dm/games/0100276009872000/patches.py).
 
+- **`build` → `game`**, rendering, kept: the base game is the only build (no update exists); 15 sites in 9 functions to fingerprint for a build that may not come, judgement: screen shape: the window, the render size and the virtual screen's width (DM_SCREEN_ASPECT, wider than 16:9). The output size is the host's, but the window's fixed size, the resolution table and the 680-unit virtual screen are constants in this build's code
 - **`game`**, frame rate, at goal, checked: 1.0.0 startup and scene setup, limiter, animation and frame-counted timing consumers verified by disassembly: Ōkami HD native 60 Hz timing. Ōkami sets a game-owned clock and animation step behind its one-refresh NVN window. Both mode selectors must match to carry the default across updates.
 
+- **1.0.0 `main`** `a4fddc7f…` ([patches.py:107](../../dm/games/0100276009872000/patches.py#L107))
+  <details><summary>15 frame-step sites</summary>
+
+  - frame step `+0x969c`: window textures as wide as the output (state page output width; 0 = 1920)
+  - frame step `+0x9730`: window crop centred in the output width (window set-up)
+  - frame step `+0xa398`: window crop centred in the output width (resize)
+  - frame step `+0xa3a0`: window crop centred in the output width (resize, the odd case)
+  - frame step `+0x1b1bc`: virtual screen as wide as the output (setter)
+  - frame step `+0x1b238`: render size: the 1920x1080 entry as wide as the output
+  - frame step `+0x1b290`: virtual screen as wide as the output (setter)
+  - frame step `+0x1b560`: render size: the 1920x1080 entry as wide as the output
+  - frame step `+0x1b6d8`: render size: the 1920x1080 entry as wide as the output
+  - frame step `+0xab3c0`: virtual screen as wide as the output (screen set-up)
+  - frame step `+0xab84c`: virtual screen as wide as the output (screen set-up)
+  - frame step `+0x569708`: full-width bars from the screen's own left edge over its own width
+  - frame step `+0x569710`: full-width bars from the screen's own left edge over its own width
+  - frame step `+0x56cf30`: full-width bars from the screen's own left edge over its own width
+  - frame step `+0x56cf34`: full-width bars from the screen's own left edge over its own width
+
+  </details>
+
+  - launcher capabilities: SCREEN_ASPECT
 - **function-matched** (`fingerprint`, `main` of builds without CUTS): Ōkami HD native 60 Hz timing: 2 functions, 2 cuts
 
 ## SDK cuts
@@ -1210,6 +1316,7 @@ Profile keys (`game.tsv`) whose value changes what the host does, set away from 
 | `programs 1=0100DBD024EF6001 2=0100DBD024EF6002 3=0100DBD024EF6003 4=0100DBD024EF6004 5=0100DBD024EF6005` | [BLUE REFLECTION Quartet (0100DBD024EF6000)](../../dm/games/0100DBD024EF6000/README.md) | `game`, at goal | which programs a game has that this host can run: a fact of its files, the profiles that exist for them |
 | `programs 1=0100DCD01E9EE001 2=0100DCD01E9EE002` | [LUNAR Remastered Collection (0100DCD01E9EE000)](../../dm/games/0100DCD01E9EE000/README.md) | `game`, at goal | which programs a game has that this host can run: a fact of its files, the profiles that exist for them |
 | `programs 1=0400965017338001` | [Super Mario Party Jamboree](../../dm/games/0100965017338000/README.md) | `game`, at goal | which programs a game has that this host can run: a fact of its files, the profiles that exist for them |
+| `screen_aspect wider` | [ŌKAMI HD](../../dm/games/0100276009872000/README.md) | `game`, at goal | the output size is the host's, but the stubs that follow it (projections, layout panes, screen copies) are this build's code |
 | `shader_key_skip 0x770+0x78` | [Batman: Arkham Knight](../../dm/games/0100ACD0163D0000/README.md) | `game`, at goal | the engine shares one control section among shaders; leaving GLSLC's compile information out of every game's keys would change every shader key |
 | `stdalloc_cap 0x38000000` | [World War Z](../../dm/games/010099F013898000/README.md) | `game`, at goal | what the regions after it need, measured by the NSP script's region check, or 1 GB from its heap check; the host's cap is the default |
 | `stdalloc_cap 0x50000000` | [Bluey: The Videogame](../../dm/games/01008C2019598000/README.md) | `game`, at goal | what the regions after it need, measured by the NSP script's region check, or 1 GB from its heap check; the host's cap is the default |
@@ -1217,6 +1324,7 @@ Profile keys (`game.tsv`) whose value changes what the host does, set away from 
 | `ue_fps_cvar Project.FrameRateLimit` | [SHIN MEGAMI TENSEI V: Vengeance](../../dm/games/010069C01AB82000/README.md) | `game`, at goal | the game's own variable, which its settings apply to t.MaxFPS; the rewriter finds it by name (ue_cvar.py) |
 | `ue_texture_pool 1000` | [DRAGON QUEST VII Reimagined](../../dm/games/0100A9D01C446000/README.md) | `game`, at goal | the game's own budget, raised to its Windows value |
 | `game_args +set r_swapInterval 1 +set com_adaptiveTickMaxHz 90` | [DOOM: Eternal](../../dm/games/0100B1A00D8CE000/README.md), [Wolfenstein II: The New Colossus](../../dm/games/01009040091E0000/README.md) | `game`, at goal | the profile selects the swap interval and adaptive tick ceiling by engine console variable name across builds |
+| `movie_fill on` | [Animal Crossing: New Horizons](../../dm/games/01006F8002326000/README.md), [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md) | `game`, at goal | how the game draws its movies into the wider picture (stretched across it, or 16:9 in its middle) is its own |
 | `perf_mode boost` | [Big Brain Academy: Brain vs. Brain](../../dm/games/0100620012D6E000/README.md), [Rhythm Heaven Groove](../../dm/games/0100D9F01D474000/README.md) | `game`, at goal | a combination a Switch 1 never reports: a choice per game |
 | `snowdrop_pools 2048 512 1280` | [Mario + Rabbids Kingdom Battle](../../dm/games/010067300059A000/README.md), [Mario + Rabbids® Sparks of Hope](../../dm/games/0100317013770000/README.md) | `game`, at goal | the rewriter gates the allocator in any build (snowdrop_pools.py) and hle_svc.c keeps the native 12 GB on Mac and entitled iOS; the compact sizes apply only to an unentitled iPhone's alias region, a platform limit |
 | `stdalloc_cap 0xA0000000` | [Cubic Cosmos](../../dm/games/01000500296CA000/README.md), [Shadowrun Returns](../../dm/games/0100371013B3E000/README.md) | `game`, at goal | what the regions after it need, measured by the NSP script's region check, or 1 GB from its heap check; the host's cap is the default |
@@ -1224,6 +1332,7 @@ Profile keys (`game.tsv`) whose value changes what the host does, set away from 
 | `stdalloc_cap 0xc0000000` | [Digimon Story Time Stranger](../../dm/games/010062E01FE0C000/README.md), [Unrailed!](../../dm/games/010042C011476000/README.md) | `game`, at goal | what the regions after it need, measured by the NSP script's region check, or 1 GB from its heap check; the host's cap is the default |
 | `fps_hold off` | [Hyrule Warriors: Age of Calamity](../../dm/games/01002B00111A2000/README.md), [Paper Mario: The Thousand-Year Door](../../dm/games/0100ECD018EBE000/README.md), [TowerFall](../../dm/games/0100A1C00359C000/README.md) | `game`, at goal | the game's pacing |
 | `game_env DOTNET_GCRegionRange=60000000` | [Absolum](../../dm/games/0100A83022A22000/README.md), [MARVEL Cosmic Invasion](../../dm/games/010059D020C26000/README.md), [Timespinner](../../dm/games/0100DD300CF3A000/README.md) | `game`, at goal | measured for the game's regions |
+| `screen_aspect wide` | [Animal Crossing: New Horizons](../../dm/games/01006F8002326000/README.md), [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md), [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md) | `game`, at goal | the output size is the host's, but the stubs that follow it (projections, layout panes, screen copies) are this build's code |
 | `shader_key_skip 0x7d0+0x18` | [EA SPORTS FC 25](../../dm/games/010054E01D878000/README.md), [EA SPORTS FC 26 (01004FF021942000)](../../dm/games/01004FF021942000/README.md), [EA SPORTS FC 27](../../dm/games/0100C49025D3E000/README.md) | `game`, at goal | the engine shares one control section among shaders; leaving GLSLC's compile information out of every game's keys would change every shader key |
 | `stdalloc_cap 0xa0000000` | [Absolum](../../dm/games/0100A83022A22000/README.md), [Love Is All Around 2](../../dm/games/0100D2C024D06000/README.md), [MARVEL Cosmic Invasion](../../dm/games/010059D020C26000/README.md), [Timespinner](../../dm/games/0100DD300CF3A000/README.md) | `game`, at goal | what the regions after it need, measured by the NSP script's region check, or 1 GB from its heap check; the host's cap is the default |
 | `mem_39bit on` | [Crysis 2 Remastered](../../dm/games/0100582010AE0000/README.md), [Crysis 3 Remastered](../../dm/games/0100CD3010AE2000/README.md), [Crysis Remastered](../../dm/games/0100E66010ADE000/README.md), [EA SPORTS FC 26 (0400C460219B2000)](../../dm/games/0400C460219B2000/README.md), [Kingdom Come: Deliverance - Royal Edition](../../dm/games/0100650018FE0000/README.md) | `game`, at goal | the game uses only the low 39 bits to identify addresses. A full 64 or 128 GB alias region cannot fit below 2^39 on macOS 27, so affected profiles request the largest region that fits there |

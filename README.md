@@ -1,5 +1,7 @@
 # nxnative
 
+> **This is the `widescreen` branch of a fork.** It adds pictures wider or taller than 16:9 for Breath of the Wild, Tears of the Kingdom, Animal Crossing: New Horizons and ŌKAMI HD to [seedds/nxnative](https://github.com/seedds/nxnative). What it does and how to use it: [docs/widescreen.md](docs/widescreen.md). The rest of this page is upstream's; where it clones the repository, use `git clone -b widescreen https://github.com/hstriepe/nxnative.git` instead.
+
 Play your own Nintendo Switch and Switch 2 games natively on Apple silicon Macs, iPhone and iPad. One script packs your game into a Mac app or an unsigned IPA that you sideload.
 
 It is not an emulator: the game's own code runs directly on the Apple chip, with Switch graphics rebuilt on Metal. Nothing from any game is in this repository, and the project is not affiliated with Nintendo or any game publisher.

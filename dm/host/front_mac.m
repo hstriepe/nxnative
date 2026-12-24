@@ -290,6 +290,19 @@ static void hdr_choose(int mode, const char *how) {
 }
 - (void)menuNeedsUpdate:(NSMenu *)menu { (void)menu; hdr_menu_log("opened"); }
 @end
+// Window › 16:9 with Side Bars (⌃⌘B): a picture wider than 16:9 (DM_SCREEN_ASPECT) shown as its middle 16:9 with bars at the sides, for cutscenes (hle_nvn.c side_bars_crop;
+// a movie gets them anyway). Greyed out at 16:9 or taller (state page +0x64, the output width, 0 unless loader.c made the picture wider)
+int dm_side_bars(int set);
+@interface DmSideBarsMenu : NSObject <NSMenuItemValidation>
+@end
+@implementation DmSideBarsMenu
+- (void)toggle:(NSMenuItem *)item { (void)item; dm_side_bars(2); }
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    item.state = dm_side_bars(-1) ? NSControlStateValueOn : NSControlStateValueOff;
+    uint32_t ow = 0; if (dm_fps_state) memcpy(&ow, dm_fps_state + 0x64, 4);
+    return ow > 1920;
+}
+@end
 static void hdr_menu_screen(void) { if (!g_hdr_menu) return; [g_hdr_menu update]; hdr_menu_log("screen"); }   // main thread: a screen change
 void front_edr_poll(void) {
     static _Atomic int pending; if (atomic_exchange(&pending, 1)) return;
@@ -1245,7 +1258,7 @@ void front_picture_shape(int w, int h) { if (w > 0 && h > 0) g_picture_aspect = 
     NSPoint p = [self convertPoint:e.locationInWindow fromView:nil]; NSSize b = self.bounds.size;
     double w = b.width, h = b.height;
     if (w <= 0 || h <= 0) return NO;
-    double a = g_picture_aspect;   // the centered picture the present fits into the view (16:9, or a sized vi::CreateLayer's shape)
+    double a = g_picture_aspect;   // the centered picture the present fits into the view (16:9, a taller one under DM_SCREEN_ASPECT, or a sized vi::CreateLayer's shape)
     if (w / h > a) w = h * a; else h = w / a;
     double x0 = (b.width - w) / 2, y0 = (b.height - h) / 2;
     *t = (dm_touch){0, (float)fmin(fmax((p.x - x0) / w, 0), 0.999), (float)fmin(fmax(1 - (p.y - y0) / h, 0), 0.999)};   // The AppKit view origin is at bottom left, the touchscreen origin is at top left
@@ -2417,6 +2430,19 @@ static NSArray<NSURL *> *found_cheat_files(NSString *build) {
 }
 @end
 
+uint64_t mtl_present_screen_get(void);   // nvn_mtl.m: the picture's shape the loader set (w | h << 32, 0 = 16:9)
+// Aspect ratio "auto" (the settings window's Match screen): the main screen's shape, below a notch's row, as the iOS front end takes its window's (front_ios.m). A taller
+// screen's shape as it is (a MacBook's 16:10), a wider one's (an ultrawide display's 21:9) for a profile with stubs for it (screen_aspect wide), else 16:9. Resolved before
+// the host writes the state page (main.c, before dm_fps_state_apply). Headless there is no screen: 16:9
+void front_screen_aspect_auto(void) {
+    const char *a = getenv("DM_SCREEN_ASPECT");
+    if (!a || strcmp(a, "auto")) return;
+    double r = 0; NSSize sz = NSZeroSize;
+    if (getenv("DM_WINDOW")) { NSScreen *s = NSScreen.mainScreen; sz = s.frame.size; sz.height -= s.safeAreaInsets.top; if (sz.height > 0) r = sz.width / sz.height; }
+    char v[16]; if ((r >= 1.3 && r < 1.77 && DM_GAME_SCREEN_ASPECT != 3) || (r >= 1.79 && r <= 3.6 && DM_GAME_SCREEN_ASPECT >= 2)) snprintf(v, sizeof v, "%.3f", r); else strcpy(v, "0");
+    setenv("DM_SCREEN_ASPECT", v, 1); LOG("front end: picture shape auto: screen %.0fx%.0f points (%.3f:1) → DM_SCREEN_ASPECT=%s", sz.width, sz.height, r, v);
+}
+
 static void mac_power_observe(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -2456,7 +2482,9 @@ void front_run(void (*guest)(void)) {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         static DmAppDelegate *app_delegate; app_delegate = [DmAppDelegate new]; NSApp.delegate = app_delegate;   // quits ask a game holding the exit lock first
-        NSRect r = NSMakeRect(0, 0, 1280, 720);
+        // the window in the picture's shape (DM_SCREEN_ASPECT, loader.c: 1712x720 points for an ultrawide 2568x1080 picture), so it shows no bars before the first present
+        uint64_t ps = mtl_present_screen_get(); if (ps) g_picture_aspect = (double)(uint32_t)ps / (double)(ps >> 32);
+        NSRect r = NSMakeRect(0, 0, round(720 * g_picture_aspect), 720);
         NSWindow *win = [[NSWindow alloc] initWithContentRect:r
                                                     styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
                                                       backing:NSBackingStoreBuffered defer:NO];
@@ -2613,6 +2641,11 @@ void front_run(void (*guest)(void)) {
             dispatch_async(dispatch_get_main_queue(), ^{ [g_cheats_menu showPanel:nil]; });
         [[bar addItemWithTitle:@"Window" action:nil keyEquivalent:@""] setSubmenu:wm];
         [wm addItemWithTitle:@"Enter Full Screen" action:@selector(toggleFullScreen:) keyEquivalent:@"f"].keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagCommand;
+        {   // 16:9 with Side Bars (DmSideBarsMenu above): ⌃⌘B
+            static DmSideBarsMenu *sbm; sbm = [DmSideBarsMenu new];
+            NSMenuItem *sb = [wm addItemWithTitle:@"16:9 with Side Bars" action:@selector(toggle:) keyEquivalent:@"b"];
+            sb.keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagCommand; sb.target = sbm;
+        }
         NSMenuItem *top_item = [wm addItemWithTitle:@"Keep on Top"
                                              action:want_top == FRONT_MAC_TOP_SPACES ? nil : @selector(toggleKeepOnTop:) keyEquivalent:@""];
         top_item.target = v;

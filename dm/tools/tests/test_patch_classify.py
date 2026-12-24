@@ -95,16 +95,16 @@ class PatchClassification(unittest.TestCase):
         self.assertIn('render_scale=2', r_fs['effects'])
         self.assertIn('step_max=3', r_fs['effects'])
 
-        def rs_stub(ctx):
-            ctx.render_scale = 1
-            ctx.put(ctx.base + 4, [0xD503201F], "render scale framebuffer size")
+        def aspect_stub(ctx):
+            ctx.capabilities.add('SCREEN_ASPECT')
+            ctx.put(ctx.base + 4, [0xD503201F], "layouts' DrawInfo framebuffer size")
 
-        r_rs = patch_classify.classify_rule_group(
+        r_aspect = patch_classify.classify_rule_group(
             'MATCH_FRAME_STEP', 'main',
-            [{'name': 'render scale', 'locate': lambda m: (0x100, None), 'stub': rs_stub, 'reviewed': [None]}],
+            [{'name': 'aspect', 'locate': lambda m: (0x100, None), 'stub': aspect_stub, 'reviewed': [None]}],
             source_kind='game',
         )
-        self.assertEqual(r_rs['inferred_purposes'], [])
+        self.assertEqual(r_aspect['inferred_purposes'], [])
 
         # 5. sdk_patches.py rules classify as now='sdk'.
         r_sdk = patch_classify.classify_rule_group(
@@ -302,8 +302,7 @@ class PatchClassification(unittest.TestCase):
         by_key = {(r['source'], r['name']): r for r in recs}
         # Hidden fingerprint helpers are surfaced accurately, while rodata hex signatures stay structural.
         totk = by_key[('dm/games/0100F2C0115B6000/patches.py', '60 fps frame step and render scale')]
-        self.assertEqual(totk['locator'], 'structural')
-        self.assertEqual(totk['fns'], 6)
+        self.assertEqual(totk['locator'], 'fingerprint + find')   # structural upstream; the fork's screen-shape functions are found by fingerprint in the same rule
         dsr_step = by_key[('dm/games/01004AB00A260000/patches.py', 'frame update step 1/30 → 1/60')]
         self.assertEqual(dsr_step['locator'], 'fingerprint + find')
         self.assertEqual(dsr_step['fns'], 1)

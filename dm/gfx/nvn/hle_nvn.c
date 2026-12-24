@@ -2796,7 +2796,10 @@ NVN(nvnWindowSetPresentInterval, void, NVNwindow *w, int v) {
 }
 NVN(nvnWindowSetCrop, void, NVNwindow *w, int x, int y, int ww, int hh) {
     win_t *o = (win_t *)w; int v[4] = {x, y, ww, hh};
-    if (memcmp(o->crop, v, sizeof v)) LOG("[nvn] WindowCrop %d,%d %dx%d", x, y, ww, hh);
+    if (memcmp(o->crop, v, sizeof v)) {   // with the call site: which code of the game picks the crop (a picture of another shape, DM_SCREEN_ASPECT)
+        module_t *m = module_of(__builtin_return_address(0));
+        LOG("[nvn] WindowCrop %d,%d %dx%d (from %s+%#llx)", x, y, ww, hh, m ? m->name : "?", m ? (unsigned long long)((uint64_t)__builtin_return_address(0) - (uint64_t)m->base) : 0ULL);
+    }
     memcpy(o->crop, v, sizeof v);
 }
 NVN(nvnWindowGetCrop, void, const NVNwindow *w, NVNrectangle *r) {   // Bayonetta 3 reads it back every few frames; before any SetCrop it is the whole first texture, as NVN starts it
@@ -4102,6 +4105,35 @@ static const int *present_crop(const int win[4], int tw, int th, int lc[4]) {
     }
     return lc;
 }
+// Side bars: a picture wider than 16:9 (DM_SCREEN_ASPECT, a profile's screen-shape stubs) is presented as its middle 16:9, which the present fits to the screen with bars at its
+// sides (nvn_mtl.m present_viewport), as a 16:9 game shows: the cutscenes as they were made, the scene at their sides not being meant to be seen. On while a movie plays
+// (dm_movie_hz) and while the player has it on: Window › 16:9 with Side Bars (⌃⌘B, front_mac.m), DM_CTL "sidebars on|off|toggle" (hle_hid.c), DM_SIDE_BARS=1 from the start
+static int g_side_bars = -1;   // -1 until first read; __atomic loads and stores (the menu's thread, DM_CTL's, the present's)
+int dm_side_bars(int set) {   // set: 1 on, 0 off, 2 toggle, -1 only read; returns the player's choice
+    int v = __atomic_load_n(&g_side_bars, __ATOMIC_RELAXED);
+    if (v < 0) { const char *e = getenv("DM_SIDE_BARS"); v = e && atoi(e) ? 1 : 0; __atomic_store_n(&g_side_bars, v, __ATOMIC_RELAXED); }
+    if (set < 0) return v;
+    int n = set == 2 ? !v : !!set;
+    __atomic_store_n(&g_side_bars, n, __ATOMIC_RELAXED);
+    if (n != v) LOG("[nvn] side bars %s: a picture wider than 16:9 shows its middle 16:9%s", n ? "on" : "off", n ? "" : " only while a movie plays");
+    return n;
+}
+static const int *side_bars_crop(const int *crop, int tw, int th, int movie, int sb[4]) {
+    int x = crop[2] ? crop[0] : 0, y = crop[3] ? crop[1] : 0, w = crop[2] ? crop[2] : tw, h = crop[3] ? crop[3] : th;
+    int wide = w > 0 && h > 0 && (int64_t)w * 9 > (int64_t)h * 16 + 9;   // 16:9 or taller: nothing to cut
+    // A game that stretches its movies across the wider picture (profile movie_fill: Tears of the Kingdom's pre-rendered movies, a full-screen pass over the 3D picture; measured
+    // at 2.37, the middle 16:9 was the movie's middle 75 % stretched 1.34 times): while one plays the whole picture is shown at 16:9 (nvn_mtl.m present_shape), the movie as made
+    int fill = DM_GAME_MOVIE_FILL && movie && wide;
+    mtl_present_squeeze(fill);
+    if (!wide) return crop;
+    static int was;
+    int on = movie || dm_side_bars(-1);
+    if (on != was) { LOG("[nvn] side bars %s: %dx%d picture%s", on ? "shown" : "gone", w, h, on ? (movie ? (fill ? ", a movie plays (the whole picture at 16:9)" : ", a movie plays") : ", the player's choice") : ""); was = on; }
+    if (!on || fill) return crop;
+    int nw = (int)(((int64_t)h * 16 + 4) / 9);
+    sb[0] = x + (w - nw) / 2; sb[1] = y; sb[2] = nw; sb[3] = h;
+    return sb;
+}
 NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
     win_t *o = (win_t *)w; o->presents++;
     if (o->offscreen) return;   // dropped (nvnWindowInitialize)
@@ -4143,7 +4175,8 @@ NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
     int presented = 0;
     if (idx >= 0 && idx < o->ntex && idx < 4) {   // enqueue only, return immediately
         presented = 1;
-        const tex_t *t = CTX(o->tex[idx]); int lc[4]; const int *crop = present_crop(o->crop, (int)t->d.width, (int)t->d.height, lc);
+        const tex_t *t = CTX(o->tex[idx]); int lc[4], sb[4]; const int *crop = present_crop(o->crop, (int)t->d.width, (int)t->d.height, lc);
+        crop = side_bars_crop(crop, (int)t->d.width, (int)t->d.height, movie, sb);
         queue_t *queue = (queue_t *)q;
         int origin_ll = o->origin_ll;
         if (origin_ll < 0) {

@@ -429,12 +429,464 @@ def stub(ctx):
     emit(B(here(), view + dyn_off + 4))
     fs_put(view + dyn_off, [B(view + dyn_off, start)], 'dynamic resolution only at render scale 1.0')
 
+def screen_size(ctx, nnmain):
+    """Screen shape (DM_SCREEN_ASPECT wider than 16:9; trial, wip/totk-aspect). nnMain fills sead::GameFrameworkNx's create argument with the display size, 1920x1080 as one
+    64-bit word (mov x8,#0x780; movk x8,#0x438,lsl #32), stored at +0x14 (nnMain+0x148); the framework copies it to +0x9c / +0xa0, and the graphics system, the window
+    textures, the 3D views (main+0xd5c24 scales them: 5/6 docked) and the projections' ratio follow from it. The stub puts the state page's output width (+0x64, the host's
+    choice; 0 = the game's own 1920) into the low half before the store. x16 is dead there (nothing reads it before the next call)"""
+    here, emit, site, put = ctx.here, ctx.emit, ctx.site, ctx.put
+    off = nnmain + 0x148
+    site(off, '884201f8')                               # stur x8,[x20,#0x14]
+    start = here(); emit(ADRP(16, here(), ctx.state))
+    for w in (0xb9406610,   # ldr w16,[x16,#0x64]   output width
+              0x34000050,   # cbz w16,+2
+              0xb3407e08):  # bfxil x8,x16,#0,#32   the width, the height kept
+        emit(w)
+    emit(ADRP(16, here(), ctx.state))
+    for w in (0xb9404a10,   # ldr w16,[x16,#0x48]   output height (a screen taller than 16:9)
+              0x34000050,   # cbz w16,+2
+              0xb3607e08,   # bfi x8,x16,#32,#32    the height, the width kept
+              0xf8014288):  # stur x8,[x20,#0x14]   (original)
+        emit(w)
+    emit(B(here(), off + 4))
+    put(off, [B(off, start)], 'display size as wide / as tall as the output (state page output width / height; 0 = 1920x1080)')
+
+def screen_crop(ctx, crop):
+    """The window crop (trial): main+0x3dcb44 calls the crop setter (main+0x3de5a8: x, y, w, h into the window, applied at main+0x2dba30 through nvnWindowSetCrop) with the
+    size as one word in x3 (w low, h high), from an object's +0x10 that follows the game's own 1920x1080. A width of 1920 becomes the state page's output width (+0x64; 0 =
+    the game's own). x16 is dead (nothing reads it before the call)"""
+    here, emit, site, put = ctx.here, ctx.emit, ctx.site, ctx.put
+    off = crop + 0x180
+    site(off, '64fc60d3')                               # lsr x4,x3,#32
+    start = here(); emit(ADRP(16, here(), ctx.state))
+    for w in (0xb9406610,   # ldr w16,[x16,#0x64]   output width
+              0x34000090,   # cbz w16,+4
+              0x711e007f,   # cmp w3,#0x780
+              0x54000041,   # b.ne +2
+              0xb3407e03):  # bfxil x3,x16,#0,#32   the width, the height kept
+        emit(w)
+    emit(ADRP(16, here(), ctx.state))
+    for w in (0xb9404a10,   # ldr w16,[x16,#0x48]   output height (a screen taller than 16:9)
+              0x340000b0,   # cbz w16,+5
+              0xd360fc64,   # lsr x4,x3,#32         the height (x4 is written by the original next)
+              0x7110e09f,   # cmp w4,#0x438
+              0x54000041,   # b.ne +2
+              0xb3607e03,   # bfi x3,x16,#32,#32    the height, the width kept
+              0xd360fc64):  # lsr x4,x3,#32         (original)
+        emit(w)
+    emit(B(here(), off + 4))
+    put(off, [B(off, start)], 'window crop as wide / as tall as the output where the game passes 1920 / 1080 (state page output width / height; 0 = the game\'s own)')
+
+def screen_pair(ctx, off, word, reg, field, why, hfield=None):
+    """One more size pair (trial): at off the game stores xREG, a width and height as one word (width low), to a config struct; the stub puts the state page's u32 at field
+    (+0x64 output width, +0x68 layout width; 0 = the game's own) into the low half first, and the one at hfield (+0x48 output height, +0x4c layout height, +0x50 the
+    float layout height: a screen taller than 16:9; 0 = the game's own) into the high half. x16 is dead at each site (no read of it before the next call or return)"""
+    here, emit, site, put = ctx.here, ctx.emit, ctx.site, ctx.put
+    site(off, word)
+    start = here(); emit(ADRP(16, here(), ctx.state))
+    for w in (0xb9400210 | (field // 4) << 10,   # ldr w16,[x16,#field]
+              0x34000050,                         # cbz w16,+2
+              0xb3407e00 | reg):                  # bfxil xREG,x16,#0,#32   the width, the height kept
+        emit(w)
+    if hfield is not None:
+        emit(ADRP(16, here(), ctx.state))
+        for w in (0xb9400210 | (hfield // 4) << 10,   # ldr w16,[x16,#hfield]
+                  0x34000050,                          # cbz w16,+2
+                  0xb3607e00 | reg):                   # bfi xREG,x16,#32,#32    the height, the width kept
+            emit(w)
+    for w in (int.from_bytes(bytes.fromhex(word), 'little'),):   # the original store
+        emit(w)
+    emit(B(here(), off + 4))
+    put(off, [B(off, start)], why)
+
+def screen_config(ctx, o):
+    """The render configuration's sizes (trial, step 3): three start-up functions fill config structs with the physical screen size 1920x1080 and the virtual (layout)
+    size 1280x720 as constant words, independent of the display size; the 3D views come from them (main+0xd5c24: virtual viewport / virtual size × physical rect × 5/6 =
+    1600x896, probed at 2.37). Physical width → the output width (+0x64), virtual width → the layout width (+0x68)"""
+    if o.get('render config a') is not None:   # main+0xd080c4
+        a = o['render config a']
+        screen_pair(ctx, a + 0x148, '683201f9', 8, 0x64, 'render config: physical size as the output (state page; 0 = 1920x1080)', 0x48)    # str x8,[x19,#0x260]
+        screen_pair(ctx, a + 0x15c, '683601f9', 8, 0x68, 'render config: virtual size as the layout space (state page; 0 = 1280x720)', 0x4c)   # str x8,[x19,#0x268]
+    if o.get('render config b') is not None:   # main+0xd3f3d8
+        b = o['render config b']
+        screen_pair(ctx, b + 0x1110, '6bba05f9', 11, 0x68, 'render config: virtual size as the layout space (state page; 0 = 1280x720)', 0x4c)  # str x11,[x19,#0xb70]
+        screen_pair(ctx, b + 0x1128, '69b605f9', 9, 0x64, 'render config: physical size as the output (state page; 0 = 1920x1080)', 0x48)     # str x9,[x19,#0xb68]
+    if o.get('render config c') is not None:   # main+0xd40988
+        c = o['render config c']
+        screen_pair(ctx, c + 0x3cc, '68b605f9', 8, 0x64, 'render config: physical size as the output (state page; 0 = 1920x1080)', 0x48)      # str x8,[x19,#0xb68]
+        screen_pair(ctx, c + 0x3d8, '68ba05f9', 8, 0x68, 'render config: virtual size as the layout space (state page; 0 = 1280x720; +0xb78 gets it too)', 0x4c)   # str x8,[x19,#0xb70]
+
+def screen_camera(ctx, params):
+    """The camera's aspect (trial, step 4): the camera parameters register "DefaultAspect" (main+0x1aa0750, four parameter sets at start-up) with a pointer to its default,
+    16/9 in read-only data (main+0x2d06910; the value 1.2.1's emulator ultrawide mod patches); the 3D projection takes it, not its viewport's ratio. The stub points the
+    default at the state page's screen ratio (+0x58, the output's width / height; 0 = the game's own 16/9). x9 (stored before) and x16 are dead up to the call"""
+    here, emit, site, put = ctx.here, ctx.emit, ctx.site, ctx.put
+    off = params + 0x388
+    site(off, 'e81f00f9')                               # str x8,[sp,#0x38]   the default's pointer
+    start = here(); emit(ADRP(9, here(), ctx.state))
+    for w in (0x91016129,   # add x9,x9,#0x58       the screen ratio
+              0xb9400130,   # ldr w16,[x9]
+              0x34000050,   # cbz w16,+2
+              0xaa0903e8,   # mov x8,x9
+              0xf9001fe8):  # str x8,[sp,#0x38]     (original)
+        emit(w)
+    emit(B(here(), off + 4))
+    put(off, [B(off, start)], 'camera DefaultAspect from the screen ratio (state page; 0 = 16/9)')
+
+def layout_size(ctx, off, word):
+    """The layouts' screen size (trial, stage 1: the HUD and menus centred at 16:9): the layout library's build (main+0x10c58e0) and the game's own copy of its lyt1
+    handler (main+0x32be4) store the layout file's width (lyt1 +0xc) into the layout (+0x28; the height +0x2c), from which the layout's projection is made. A
+    screen-sized layout's width becomes the screen's at the same height, so its units sit unscaled in the middle of the wider screen: 1920.0 (TotK's layouts,
+    probed: all 24 at start-up) → the output width (state +0x64, an integer; 0 = the game's own), 1280.0 → the float layout width (state +0x6c; 0 = the game's
+    own). Other widths (parts) are left alone. x16 / x17 are dead in both functions"""
+    here, emit, site, put = ctx.here, ctx.emit, ctx.site, ctx.put
+    site(off, word)
+    start = here()
+    for w in (0x1e260010,    # fmov w16,s0           the file's width
+              0x52a89411,    # mov w17,#0x44a00000   1280.0
+              0x6b11021f,    # cmp w16,w17
+              0x54000120,    # b.eq +9               (to the 1280 case)
+              0x52a89e11,    # mov w17,#0x44f00000   1920.0
+              0x6b11021f,    # cmp w16,w17
+              0x54000141):   # b.ne +10              (to the store)
+        emit(w)
+    emit(ADRP(16, here(), ctx.state))
+    for w in (0xb9406610,    # ldr w16,[x16,#0x64]   output width (integer)
+              0x340000f0,    # cbz w16,+7            (to the store)
+              0x1e220200,    # scvtf s0,w16
+              0x14000005):   # b +5                  (to the store)
+        emit(w)
+    emit(ADRP(16, here(), ctx.state))
+    for w in (0xb9406e10,    # ldr w16,[x16,#0x6c]   float layout width
+              0x34000050,    # cbz w16,+2
+              0x1e270200,    # fmov s0,w16
+              int.from_bytes(bytes.fromhex(word), 'little')):   # the original store
+        emit(w)
+    emit(B(here(), off + 4))
+    put(off, [B(off, start)], 'layout screen size: 1920.0 / 1280.0 wide → the output / layout width (state page; 0 = the game\'s own)')
+
+def layout_height(ctx, off, word):
+    """The layouts' screen height (a screen taller than 16:9, 2026-12-09; the HUD and menus stay in the middle 16:9): beside layout_size's width store the same two
+    functions store the file's height (lyt1 +0x10) into the layout (+0x2c), x8 already 0x1c past the file's size. A screen-sized layout's height becomes the screen's at
+    the same width, so its units sit unscaled in the middle of the taller screen: 1080.0 with a width of 1920.0 → the output height (state +0x48, an integer), 720.0 with
+    1280.0 → the float layout height (state +0x50); 0 = the game's own. Other sizes (parts) are left alone. x16 / x17 are dead in both functions"""
+    here, emit, site, put = ctx.here, ctx.emit, ctx.site, ctx.put
+    site(off, word)
+    orig = int.from_bytes(bytes.fromhex(word), 'little')
+    start = here()
+    for w in (0x1e260010,    # fmov w16,s0           the file's height
+              0x52a890f1,    # mov w17,#0x44870000   1080.0
+              0x6b11021f,    # cmp w16,w17
+              0x540001a0,    # b.eq +13              (to the 1080 case)
+              0x52a88691,    # mov w17,#0x44340000   720.0
+              0x6b11021f,    # cmp w16,w17
+              0x54000241,    # b.ne +18              (to the store)
+              0xb85f0110,    # ldur w16,[x8,#-0x10]  the file's width
+              0x52a89411,    # mov w17,#0x44a00000   1280.0
+              0x6b11021f,    # cmp w16,w17
+              0x540001c1):   # b.ne +14              (to the store)
+        emit(w)
+    emit(ADRP(16, here(), ctx.state))
+    for w in (0xb9405210,    # ldr w16,[x16,#0x50]   float layout height
+              0x34000170,    # cbz w16,+11           (to the store)
+              0x1e270200,    # fmov s0,w16
+              0x14000009,    # b +9                  (to the store)
+              0xb85f0110,    # ldur w16,[x8,#-0x10]  the file's width
+              0x52a89e11,    # mov w17,#0x44f00000   1920.0
+              0x6b11021f,    # cmp w16,w17
+              0x540000a1):   # b.ne +5               (to the store)
+        emit(w)
+    emit(ADRP(16, here(), ctx.state))
+    for w in (0xb9404a10,    # ldr w16,[x16,#0x48]   output height (integer)
+              0x34000050,    # cbz w16,+2            (to the store)
+              0x1e220200,    # scvtf s0,w16
+              orig):         # the original store
+        emit(w)
+    emit(B(here(), off + 4))
+    put(off, [B(off, start)], 'layout screen size: 1920x1080 / 1280x720 → the output / layout height (state page; 0 = the game\'s own)')
+
+# The field of view on a screen taller than 16:9 (2026-12-09, as Breath of the Wild's patches.py): the camera's projection takes the screen's ratio (screen_camera), so a taller view
+# would keep the vertical angle and show less at the sides than at 16:9. sead::PerspectiveProjection (fovy +0xa0, sin / cos / tan of half of it +0xa4 / +0xa8 / +0xac, aspect +0xb0;
+# the same layout as Breath of the Wild's) takes a fovy of 2 atan(tan(fovy / 2) x k) for a view of the screen's ratio, k = (16/9) / ratio, so 16:9's sides stay in view with more
+# above and below; the widened fovy is stored too (what derives a frustum from it, shadow cascades and culling, sees the view as drawn). Sites, each right before the `bl sinf` of the
+# half angle (so the calls to tanf and atanf clobber nothing kept in caller-saved registers): setFovy_ (main+0x27d53d8), set() (main+0xd42730), the constructor (main+0xc025fc),
+# and three copies of setFovy_ inlined in the game's camera code (main+0x4e88e4, +0x628460, +0xb432bc: the projection in x24 / x20 / x23, the ratio stored after the sines, so read
+# where it comes from). The last 64 fovys produced are kept at state +0x100 (+0xfc the next slot), and a fovy among them is not widened again (a view's fovy copied into another).
+# State +0x58 float screen ratio (0 = off), +0x5c float k, +0x60 float tolerance (negative: off, DM_SCREEN_FOV=off); all zero unless the screen is taller than 16:9 (k = 1 wider)
+_fov_body = (None, 0xbd405a01, 0x1e202028, 0x540003e0, 'ratio', 0x1e213842, 0x1e20c042, 0xbd406203, 0x1e232040, 0x5400032a,
+            'ldr fovy', 0x9104020a, 0x5280080b, 0xb840454c, 0x6b09019f, 0x54000260, 0x7100056b, 0x54ffff81,
+            'half_to_s0', 'tanf', None, 0xbd405e01, 0x1e210800, 'atanf', 's0_to_half', 0x1e202800, 'str fovy',
+            None, 0xb940fe0b, 0x1200156c, 0x1100056b, 0xb900fe0b, 0x9104020a, 0xbc2c5940, 'half_to_s0')
+
+def fov_stub(ctx, site, base, ratio_word, half_to_s0, s0_to_half, orig, why):
+    """One fovy site (_fov_body: the body of Breath of the Wild's stub with the projection in x<base>); ctx.tanf / ctx.atanf the import stubs"""
+    here, emit = ctx.here, ctx.emit
+    ctx.site(site, orig)
+    start = here()
+    for w in _fov_body:
+        if w is None: emit(ADRP(16, here(), ctx.state))
+        elif w == 'tanf': emit(BL(here(), ctx.tanf))
+        elif w == 'atanf': emit(BL(here(), ctx.atanf))
+        elif w == 'ldr fovy': emit(0xb940a009 | base << 5)   # ldr w9,[x<base>,#0xa0]
+        elif w == 'str fovy': emit(0xbd00a000 | base << 5)   # str s0,[x<base>,#0xa0]
+        else: emit({'ratio': ratio_word, 'half_to_s0': half_to_s0, 's0_to_half': s0_to_half}.get(w, w))
+    emit(B(here(), site + 4))
+    ctx.put(site, [B(site, start)], why)
+
+def screen_fov(ctx, o, tanf, atanf):
+    """The fovy stubs and the HUD camera's matrix (a screen taller than 16:9); o the offsets of _screen_fns' functions (a missing one is skipped)"""
+    ctx.tanf, ctx.atanf = tanf, atanf
+    S8, TO_S8 = 0x1e204100, 0x1e204008   # fmov s0,s8; fmov s8,s0
+    why = 'sead::PerspectiveProjection fovy widened for a view of the screen\'s ratio (more above and below, 16:9 sides), stored widened'
+    for label, at, base, ratio, half, back, orig in (
+            ('proj setFovy', 0x20, 19, 0xbd40b262, S8, TO_S8, '0041201e'),               # ldr s2,[x19,#0xb0]; half in s8
+            ('proj ctor', 0x98, 19, 0xbd40b262, S8, TO_S8, '0041201e'),                  # the same
+            ('proj set', 0x2c, 19, 0x1e204102, 0x1e204120, 0x1e204009, '2041201e'),      # fmov s2,s8 (the ratio, stored after); half in s9
+            ('proj inline a', 0xe74, 24, 0xbd40b302, S8, TO_S8, '0041201e'),             # ldr s2,[x24,#0xb0] (unchanged here)
+            ('proj inline b', 0x7e8, 20, 0xbd414262, S8, TO_S8, '0041201e'),             # ldr s2,[x19,#0x140] (stored to x20+0xb0 after)
+            ('proj inline c', 0x17c, 23, 0xbd406ac2, S8, TO_S8, '0041201e')):            # ldr s2,[x22,#0x68] (stored to x23+0xb0 after)
+        if o.get(label) is not None: fov_stub(ctx, o[label] + at, base, ratio, half, back, orig, why)
+    # sead::PerspectiveProjection::doUpdateMatrix (main+0x27d5438, a leaf: x9-x12 free): a 16:9 projection with near 1 and far 10000 (a HUD camera's, as Breath of the Wild's)
+    # takes the screen's ratio and tan(half angle) x k, unless its fovy is one the stubs widened. State +0x74 float 16/9, +0x78 its tolerance, +0x7c float 10000.0
+    if o.get('proj matrix') is not None:
+        site = o['proj matrix'] + 0xc; here, emit = ctx.here, ctx.emit
+        ctx.site(site, '0188552d')                                           # ldp s1,s2,[x0,#0xac]
+        start = here(); emit(0x2d558801); emit(ADRP(16, here(), ctx.state))
+        for w in (0xbd405a10, 0x1e202208, 0x54000320, 0xbd407611, 0x1e313851, 0x1e20c231, 0xbd407a12, 0x1e322220, 0x5400026a,   # ratio on; aspect 16:9
+                  0x2d534811, 0x1e2e1013, 0x1e332220, 0x540001e1, 0xbd407e13, 0x1e332240, 0x54000181,                          # near 1, far 10000
+                  0x1e204202,                                                                                                  # aspect = ratio
+                  0xb940a009, 0x9104020a, 0x5280080b, 0xb840454c, 0x6b09019f, 0x540000a0, 0x7100056b, 0x54ffff81,             # fovy widened already: done
+                  0xbd405e11, 0x1e310821):                                                                                     # tan x k
+            emit(w)
+        emit(B(here(), site + 4))
+        ctx.put(site, [B(site, start)], 'PerspectiveProjection matrix: a HUD camera (16:9, near 1, far 10000) takes the screen\'s ratio and a widened vertical angle')
+
+# Wide layouts (trial, 2026-12-02): full-width panes reach the wider screen's sides and side widgets move to its edges. Two hooks, the words assembled with clang
+# from the listings in the comments (scratchpad pw/pb.s, pw/an_*.s); the nop in each is the state page's adrp (x16)
+_pane_build_words = [0xb9414027, None, 0xb9406611, 0x34001791, 0xb940560f, 0x1e220230, 0xbd402811, 0x1e302220, 0x54000081, 0x52a89e11, 0x1e270232,
+                     0x14000006, 0xbd406e10, 0x1e302220, 0x54001621, 0x52a89411, 0x1e270232, 0x1e323a13, 0x36c8064f, 0xbd402c71, 0x1e20c230, 0x1e25c214,
+                     0x1e343a14, 0x52a75011, 0x1e270235, 0x1e353a94, 0x1e20c294, 0x52a74011, 0x1e270236, 0x1e362280, 0x540004cb, 0x9100306a, 0x5293b8ab,
+                     0x72b0238b, 0x5280326c, 0x72a0200c, 0xd280030d, 0x3840154e, 0x340000ae, 0x4a0e016b, 0x1b0c7d6b, 0xf10005ad, 0x54ffff61, 0x100012aa,
+                     0xd280012d, 0xb840454e, 0x6b0b01df, 0x54000100, 0xf10005ad, 0x54ffff81, 0x1e2ad014, 0x1e340a54, 0x1e342200, 0x540001eb, 0x14000005,
+                     0x52a87911, 0x1e270234, 0x1e342200, 0x5400014b, 0x1e2c1014, 0x1e340a74, 0x1e264210, 0x1e342a10, 0x1e352a10, 0x1e202228, 0x5400004a,
+                     0x1e214210, 0xbd002c70, 0x36c00f6f, 0xb9400071, 0x528e4e10, 0x72a62e90, 0x6b10023f, 0x54000ec0, 0xf840c071, 0xd28dea50, 0xf2ae8df0,
+                     0xf2cc2a10, 0xf2ecadd0, 0xeb10023f, 0x54000061, 0x39405071, 0x34000db1, 0x9100306a, 0x5293b8ab, 0x72b0238b, 0x5280326c, 0x72a0200c,
+                     0xd280030d, 0x3840154e, 0x340000ae, 0x4a0e016b, 0x1b0c7d6b, 0xf10005ad, 0x54ffff61, 0x1000170a, 0xd280008d, 0xb840454e, 0x6b0b01df,
+                     0x54000960, 0xf10005ad, 0x54ffff81, 0x100016aa, 0xd280008d, 0xb840454e, 0x6b0b01df, 0x54000960, 0xf10005ad, 0x54ffff81, 0x79401871,
+                     0x528be870, 0x6b10023f, 0x540009e0, 0xbd404c71, 0xb9400471, 0x8b11006a, 0xb940014b, 0x528e6eac, 0x72a62c8c, 0x6b0c017f, 0x540002c1,
+                     0xb940054d, 0x8b0d014d, 0xd10011ad, 0x9100214a, 0x528f288c, 0x72ac2dcc, 0x528ea9b0, 0x72ae8d90, 0xeb0d015f, 0x54000182, 0xb940014b,
+                     0x9100054a, 0x6b0c017f, 0x54000060, 0x6b10017f, 0x54ffff21, 0x52900010, 0x72a8a130, 0x1e270214, 0x1e342220, 0x5400064b, 0x1e322220,
+                     0x5400060b, 0x1e2e9014, 0x1e340a54, 0x1e342220, 0x5400058c, 0x9100306a, 0x5293b8ab, 0x72b0238b, 0x5280326c, 0x72a0200c, 0xd280030d,
+                     0x3840154e, 0x340000ae, 0x4a0e016b, 0x1b0c7d6b, 0xf10005ad, 0x54ffff61, 0x37e000cf, 0x53104dec, 0x53145ded, 0x0a0c016e, 0x6b0d01df,
+                     0x54000341, 0x1000046a, 0xd28009cd, 0xb840454e, 0x6b0b01df, 0x54000260, 0xf10005ad, 0x54ffff81, 0x14000012, 0xbd404c71, 0x1e322220,
+                     0x540001eb, 0x1e2e9014, 0x1e340a54, 0x1e342220, 0x5400016c, 0xbd404c71, 0x1e2d1014, 0x1e340a54, 0x1e342220, 0x540000cb, 0x1e322220,
+                     0x5400008a, 0x14000001, 0x1e332a31, 0xbd004c71, 'BACK', 0x3d0097bd, 0x7749fdcb, 0x560cf2b5, 0xa8ac3bd1, 0xa7ac3a3e, 0xd5c68e19,
+                     0xf874cfc5, 0x5c9fc6bc, 0xd5a3b23c, 0xe87aa827, 0xe77aa694, 0xea7aab4d, 0xe97aa9ba, 0xe64a08dd, 0xa058dc46, 0xe51a2839, 0x852a907b,
+                     0x842a8ee8, 0x872a93a1, 0xd8f279bc, 0x5a8f6797, 0x45aa27cc, 0xce85f843, 0x7ca89446, 0x7da895d9, 0x7aa89120, 0x7ba892b3, 0x6cf2c477,
+                     0x7bee9201, 0xf297d3ae, 0x39accd4a, 0xa63712e0, 0xcb8215bd, 0xb37aa21c, 0x9a3c8f62, 0x072a5c83, 0x401b0824, 0x67c2c55d, 0x0c777eb4,
+                     0x4727c5ea, 0x6e857657, 0xda8c195c, 0x6d8574c4, 0xe3d4ace9, 0x0123492a, 0x02234abd, 0xff234604, 0xa61da039, 0xa51d9ea6, 0x712210f4,
+                     0x19abc795, 0xabcba0c5, 0xdb2477bc, 0x3fe4c535, 0xea1a5ec3, 0xd5751979, 0xd47517e6, 0xd3751653, 0xacd92a78, 0xadd92c0b, 0x8b42a275,
+                     0x7f8a6c94, 0xa41d9d13, 0xa31d9b80, 0x72221287, 0x18abc602, 0xaed92d9e, 0xafd92f31, 0x8a42a0e2, 0x808a6e27, 0xd12e5112, 0xd22e52a5,
+                     0xdad76117, 0xd9d75f84, 0xb781804e, 0xee9644d9, 0x27de202d, 0x8ee1cc2f, 0xdd975428, 0xb053d13b, 0x3b012479, 0x60103274, 0x61103407,
+                     0x2a8f2cd5, 0x4178e53e, 0xe93ec8d3, 0x5bf29569, 0xa8b18635, 0xa3c8ec34, 0xc272b6cc, 0x24796a20, 0x721c0980, 0x731c0b13, 0x5a432c81,
+                     0x59432aee]
+# pb.s: ldr w7,[x1,#0x140] (the original); adrp x16,state; w17 = output width (+0x64), 0 → out; w15 = the sites mask (+0x54, DM_SCREEN_ASPECT_SITES): bit 24 the
+# widths, bit 25 the moves (an_*.s: bit 26 animated widths, bit 27 animated x), all on by default; bit 28 clear (a trial's bisect): only widths whose name's FNV-1a & bits 16-19 equals bits 20-23 grow; s16 = it, s17 = the layout's width ([x0,#0x28], layout_size made it the
+# output's or the layout space's): equal → base s18 = 1920.0; else s16 = the float layout width (+0x6c), equal → base 1280.0; else out. s19 = s16 - s18, the extra width.
+# Position: s17 = the pane's x (+0x2c), s16 = |x|; marked (|x| mod 1 within 1/2048 of 1/1024: moved before) → width; |x| < 0.34375 * base (660 / 440: the map's tab row at ±600 stays together) → width;
+# the HUD's side anchors by name (FNV-1a of the name, +0xc, up to 24 bytes, against the table after the code): PlayerStatus_00 N_HeartGaugeTargetLT_00 and
+# N_DevilDemoTargetLT_00 (-576, the hearts; PlayerStatus3D_00's at -643), HeartGaugeDemo_00 N_Pos_00 (-651), EnvironmentInfo_00 N_Sensor_00 / _01, N_Noise_00,
+# N_Temp_00 (588), N_Time_00, N_IsTimeOn_01 (513): moved when |x| >= 400 (the same names elsewhere lie at 0-75); others from 0.34375 * base. Moved:
+# |x| = round(|x|) + s19 / 2 + 1/1024, the sign kept, stored. Width: a part (prt1) and a root pane (RootPane: a part's root widened crashed the inventory, main+0x1c2f20, 2026-12-02) and a capture pane (C_..., and any pane whose user data, the usd1 section after it, holds DynamicCapture... or MultiFilter...: each allocates a capture texture of its size, and widened they exhausted a fixed budget: the inventory crashed at
+# 2.37, main+0x1c2f20 after a failed allocation, not at 2.0; the inventory still crashed with only the names excluded, a hash bisect found no single pane: the sum; only the map's main
+# capture, 2250 wide, still grows) keep their size; a width from base to 1.25 * base grows by s19
+_anim_words = {'w12': [0x7100219f, 0x54000040, 0x3500042c, None, 0xb9406611, 0x340003d1, 0xb9405610, 0x3500006c, 0x36d80370, 0x14000002, 0x36d00330, 0x1e220231, 0x52a89e10,
+                 0x1e270210, 0x1e303a31, 0x350001ac, 0x1e20c012, 0x1e2ad013, 0x1e330a13, 0x1e332240, 0x540001eb, 0x1e2c1013, 0x1e330a33, 0x1e202008, 0x5400004a,
+                 0x1e214273, 0x1e332800, 0x14000008, 0x1e302000, 0x540000cb, 0x1e2e9012, 0x1e320a12, 0x1e322000, 0x5400004c, 0x1e312800, 0xbc2c7940],
+               'w8': [0x7100211f, 0x54000040, 0x35000428, None, 0xb9406611, 0x340003d1, 0xb9405610, 0x35000068, 0x36d80370, 0x14000002, 0x36d00330, 0x1e220231,
+                       0x52a89e10, 0x1e270210, 0x1e303a31, 0x350001a8, 0x1e20c012, 0x1e2ad013, 0x1e330a13, 0x1e332240, 0x540001eb, 0x1e2c1013, 0x1e330a33,
+                       0x1e202008, 0x5400004a, 0x1e214273, 0x1e332800, 0x14000008, 0x1e302000, 0x540000cb, 0x1e2e9012, 0x1e320a12, 0x1e322000, 0x5400004c,
+                       0x1e312800, 0xbc287b20]}
+# Widths only for the panes in the second table after the code (FNV-1a of the name), the map's: AppMap_00 N_Cut_00-03, N_Capture_00, Black8_01,
+# P_MapCapture_00, P_VisitMark_00-02, P_VisitMarkGlow_00, N_IconArea_00, W_Shadow_00, S_Sunaarashi_00, P_MapCaptureBlur_00-03; PaMap_00 B_MapCapture_00,
+# P_BlackBG_00, P_CaptureBg_00, P_SkyCloudMaskUse_00, P_MapTexDungeon_00; AppMenuOverlay_00's top and bottom bars (the 42 pictures up to 224 tall:
+# P_FrameL*, P_Wall*, P_Shadow*, P_Image*, P_Moya*, P_Deco*; hstriepe: the map's frame to meet the side columns); the menu backdrops' pictures P_CaptureBG_00,
+# P_CaptureClearBG_00, P_Grad_00 (ShortCutBG_00, the D-Pad quick menu; also the shop, horse list and Autobuild menus; hstriepe: black borders on D-Pad left / right),
+# and their captures, a third table after the code, checked before the capture and user-data rules: C_CaptureBG_00 (ShortCutBG_00, AutoBuilder_00), C_CaptureClearBG_00
+# (ShortCutBG_00), N_CaptureBG_00 (ShopMenu_00, OwnedHorseList_00, ShopMenuParasailBG_00): with the pictures wider and the captures 16:9, the backdrop was the scene's
+# middle 16:9 stretched (hstriepe, 2026-12-02; measured: the quick menu's backdrop matched the middle stretched, 0.93, against 0.84 the scene); a capture as wide as
+# its picture copies the whole wide scene;
+# the pause menu and inventory (hstriepe, 2026-12-03: the items menu at 21:9): PauseMenuBG_00's P_Capture_00, P_ColorCollection_00 and capture C_Capture_00, PauseMenuOverlay_00's
+# footer P_FooterBase_00, S_DecoScissor_00 (by name: also the title menu's, message log's and recipe list's full-width capture and picture, the system menus' footers;
+# the album's and camera's P_Capture_00, a photo, may stretch); the event fades EventFade_00 P_Pict_00 and EventFadeWipe_00 P_Fade_00 (2026-12-10, hstriepe: the cut scenes' fades left the edges lit); the loading screen's LoadingFade_00 P_BG_00, P_BG_01, P_Grid_00, P_Bar_00 (hstriepe: black at its left, its
+# side decoration moved to the right edge; by name also the Purah Pad menu's, game over's and recipe list's full-screen backgrounds); and a fourth table after the code, checked
+# after the capture table: the loading screen's map, its captures C_CaptureMap_00 / _01 and pictures P_CaptureMap_00 / _01 (1470 wide, at x -302 while shown: the map
+# with a tip, in game, left a black strip at the left; hstriepe, 2026-12-03), grown by the extra width when 0.75 to 1 times the base wide (ChallengeLog_00's 720-wide
+# C_CaptureMap_00 stays) (2026-12-02: every full-width pane widened, 64 at start-up, crashed the inventory
+# at 2.36 and wider in an allocator, main+0x1c2f20, not at 2.3; no single pane did it, not the captures and filters alone: a budget, so an allow-list)
+# an_*.s: only targets 0 (x) and 8 (width); adrp x16,state; w17 = output width, 0 → store; s17 = it - 1920.0 (s16), the extra width. x: |v| >= 660 → v += sign(v) * s17 / 2
+# (the curve gives v afresh each frame, so no mark); width: 1920-2400 → v += s17. Then the original store
+
+# Taller layouts (2026-12-09, hstriepe: the hearts and the minimap nearer the top and bottom, the menus' backdrops and the map's bottom bar to the edges, the top bar as it is):
+# two more prefixes, run before the wide ones above, assembled with clang from the listings in the comments (scratchpad vt/pv.s, vt/av.s); the nop is the state page's adrp.
+# pv.s (pane build): w17 = output height (+0x48), 0 → out (16:9 and wider); mask (+0x54) bit 29 clear → out; s16 = it, the layout's height ([x0,#0x2c], layout_height made it
+# the output's) equal, else out; s19 = s16 - 1080.0, the extra height. FNV-1a of the name (+0xc, up to 24 bytes) against the table after the code (hash, class):
+# class 1, toward the nearer edge, when |x| >= 400 and |y| >= 195: PlayerStatus_00 N_HeartGaugeTargetLT_00 / N_DevilDemoTargetLT_00 (y 465, the hearts), Pa_BonusStatus_00,
+# N_MiasmaGuardTargetLT_00, Pa_ShortCutGuide_00, PlayerStatus3D_00 N_DevilDemoTargetLT_00, N_ExtraStaminaTarget_01, N_EnergyGaugeTargetL_00, HeartGaugeDemo_00 N_Pos_00
+# (MessageDemo_00's N_Pos_00 lies at x 0), EnvironmentInfo_00 N_Sensor_00 / _01, N_Noise_00, N_Temp_00, N_Time_00, N_IsTimeOn_01 (y -273 to -418, above the minimap);
+# class 2, down only, when y <= -400: AppMenuOverlay_00's bottom bar (the map's and the Purah Pad menus' frame: N_CaptureBGD_00, P_ImageD_00, P_MoyaD_00, P_ShadowD_00,
+# P_FrameLLightD_00, P_WallD_*, P_FrameLLineD_00-03, P_FrameLEdgeFast(Glow)D_00 / _01, P_DecoD_00 / _01, its guide row A_Align_00 and Pa_GuideLeft_00 at -505; CtrlGuide_00's
+# A_Align_00 at -477 too) and PauseMenuOverlay_00's footer N_Footer_00 (-540; the item menus); the top bar's U pictures are not listed (hstriepe: the top stays, the notch);
+# moved: |y| = round(|y|) + extra / 2 + 1/1024, the sign kept, marked as the wide moves are (|y| mod 1 within 1/2048 of 1/1024: moved before);
+# class 3, a height from 1080 to 1344 grows by the extra height (marked the same way): the backdrops and captures of the width lists above (PauseMenuBG_00's
+# P_Capture_00, C_Capture_00, P_ColorCollection_00; ShortCutBG_00's and the shops' P_CaptureBG_00, P_CaptureClearBG_00, P_Grad_00, C_CaptureBG_00, C_CaptureClearBG_00,
+# N_CaptureBG_00; the map's N_Cut_00, N_Capture_00-04, P_MapCapture_00, Black8_01, P_VisitMark*, W_Shadow_00, S_Sunaarashi_00, P_MapCaptureBlur_00-03, PaMap_00's
+# B_MapCapture_00, P_BlackBG_00, P_CaptureBg_00, P_SkyCloudMaskUse_00, P_MapTexDungeon_00; LoadingFade_00's P_BG_00 / _01, P_Grid_00, P_Bar_00; the event fades EventFade_00 P_Pict_00 and EventFadeWipe_00 P_Fade_00, 2026-12-10:
+# the short cut scenes' fades to black left the top and bottom lit). All 334 layouts are 1920x1080.
+# The names are in the comments above; their hashes are the table's (scratchpad vt/gen.py)
+_tall_pane_words = [None, 0xb9404a11, 0x34000b31, 0xb940560f, 0x36e80aef, 0x1e220230, 0xbd402c11, 0x1e312200, 0x54000a61, 0x52a890f1, 0x1e270232,
+                    0x1e323a13, 0x9100306a, 0x5293b8ab, 0x72b0238b, 0x5280326c, 0x72a0200c, 0xd280030d, 0x3840154e, 0x340000ae, 0x4a0e016b, 0x1b0c7d6b,
+                    0xf10005ad, 0x54ffff61, 0x100008aa, 0x1800086d, 0xb840854e, 0x6b0b01df, 0x54000080, 0x710005ad, 0x54ffff81, 0x1400003c, 0xb85fc14e,
+                    0x52a75011, 0x1e270231, 0x52a74011, 0x1e270232, 0x71000ddf, 0x54000460, 0xbd403074, 0x1e20c295, 0x1e2442b0, 0x1e303ab0, 0x1e313a10,
+                    0x1e20c210, 0x1e322200, 0x540005a4, 0x710009df, 0x54000180, 0xbd402c70, 0x1e20c210, 0x52a87911, 0x1e270232, 0x1e322200, 0x540004a4,
+                    0x52a86871, 0x1e270232, 0x1e3222a0, 0x54000424, 0x14000005, 0x52b87911, 0x1e270232, 0x1e322280, 0x5400038c, 0x1e2442b0, 0x1e2c1012,
+                    0x1f124270, 0x1e312a10, 0x1e214212, 0x1e202288, 0x1e304e50, 0xbd003070, 0x14000013, 0xbd405074, 0x52a890f1, 0x1e270235, 0x1e352280,
+                    0x540001c4, 0x52a89511, 0x1e270235, 0x1e352280, 0x5400014a, 0x1e244290, 0x1e303a95, 0x1e313ab5, 0x1e20c2b5, 0x1e3222a0, 0x54000084,
+                    0x1e332a10, 0x1e312a10, 0xbd005070, 0x14000098, 0x0000004b, 0x3d0097bd, 0x00000001, 0x7749fdcb, 0x00000001, 0x5d43a6f1, 0x00000001,
+                    0x8c725a0f, 0x00000001, 0x99adfdd4, 0x00000001, 0x97f8d892, 0x00000001, 0xc82bb11d, 0x00000001, 0x560cf2b5, 0x00000001, 0xa8ac3bd1,
+                    0x00000001, 0xa7ac3a3e, 0x00000001, 0xd5c68e19, 0x00000001, 0xf874cfc5, 0x00000001, 0x5c9fc6bc, 0x00000001, 0xd5a3b23c, 0x00000001,
+                    0xa1722d06, 0x00000002, 0xb37aa21c, 0x00000002, 0x072a5c83, 0x00000002, 0xabcba0c5, 0x00000002, 0xdb2477bc, 0x00000002, 0x3fe4c535,
+                    0x00000002, 0xea1a5ec3, 0x00000002, 0xd5751979, 0x00000002, 0xd47517e6, 0x00000002, 0xd3751653, 0x00000002, 0xacd92a78, 0x00000002,
+                    0xadd92c0b, 0x00000002, 0xaed92d9e, 0x00000002, 0xafd92f31, 0x00000002, 0x8b42a275, 0x00000002, 0x8a42a0e2, 0x00000002, 0x7f8a6c94,
+                    0x00000002, 0x808a6e27, 0x00000002, 0xd9d75f84, 0x00000002, 0xdad76117, 0x00000002, 0xbd6f88bf, 0x00000002, 0xf89ad1bd, 0x00000002,
+                    0xe52447f6, 0x00000002, 0x8ee1cc2f, 0x00000003, 0x24796a20, 0x00000003, 0xdd975428, 0x00000003, 0xb781804e, 0x00000003, 0xee9644d9,
+                    0x00000003, 0x27de202d, 0x00000003, 0xa8b18635, 0x00000003, 0xa3c8ec34, 0x00000003, 0xc272b6cc, 0x00000003, 0xe87aa827, 0x00000003,
+                    0xe64a08dd, 0x00000003, 0xe51a2839, 0x00000003, 0xa058dc46, 0x00000003, 0x852a907b, 0x00000003, 0x842a8ee8, 0x00000003, 0x872a93a1,
+                    0x00000003, 0xd8f279bc, 0x00000003, 0x45aa27cc, 0x00000003, 0xce85f843, 0x00000003, 0x7ca89446, 0x00000003, 0x7da895d9, 0x00000003,
+                    0x7aa89120, 0x00000003, 0x7ba892b3, 0x00000003, 0xe54a074a, 0x00000003, 0xe44a05b7, 0x00000003, 0xe34a0424, 0x00000003, 0xe24a0291,
+                    0x00000003, 0x6cf2c477, 0x00000003, 0x7bee9201, 0x00000003, 0xf297d3ae, 0x00000003, 0x39accd4a, 0x00000003, 0xa63712e0, 0x00000003,
+                    0x60103274, 0x00000003, 0x61103407, 0x00000003, 0x2a8f2cd5, 0x00000003, 0x5bf29569, 0x00000003, 0xe93ec8d3, 0x00000003, 0x4178e53e,
+                    0x00000003]
+# av_*.s (animated panes): w17 = output height, 0 → out; s16 = it - 1080.0; mask bit 29 clear → out; target 1 (y) within 1/2 of -360 (AppMap_00_MiniMap's N_Cut_00-03:
+# the minimap) or -540 (PauseMenuOverlay_00's N_Footer_00) → s0 -= s16 / 2; target 9 (height) from 1080 to 1344 → s0 += s16 (the map's captures, keyed 1080 high when
+# it opens; AppMenuOverlay_00's P_ScanningLine_00). Then the wide prefix (targets 0 and 8) and the store
+_tall_anim_words = {'w12': [None, 0xb9404a11, 0x34000491, 0x1e220230, 0x52a890f1, 0x1e270231, 0x1e313a10, 0xb9405611, 0x36e803d1, 0x7100259f, 0x54000260, 0x7100059f,
+                            0x54000341, 0x52a87691, 0x1e270231, 0x1e312811, 0x1e20c231, 0x1e2c1012, 0x1e322220, 0x540000e4, 0x52a880f1, 0x1e270231, 0x1e312811, 0x1e20c231,
+                            0x1e322220, 0x540001a5, 0x1e2c1011, 0x1f118200, 0x1400000a, 0x52a890f1, 0x1e270231, 0x1e312000, 0x540000c4, 0x52a89511, 0x1e270231, 0x1e312000,
+                            0x5400004a, 0x1e302800],
+                    'w8': [None, 0xb9404a11, 0x34000491, 0x1e220230, 0x52a890f1, 0x1e270231, 0x1e313a10, 0xb9405611, 0x36e803d1, 0x7100251f, 0x54000260, 0x7100051f,
+                            0x54000341, 0x52a87691, 0x1e270231, 0x1e312811, 0x1e20c231, 0x1e2c1012, 0x1e322220, 0x540000e4, 0x52a880f1, 0x1e270231, 0x1e312811, 0x1e20c231,
+                            0x1e322220, 0x540001a5, 0x1e2c1011, 0x1f118200, 0x1400000a, 0x52a890f1, 0x1e270231, 0x1e312000, 0x540000c4, 0x52a89511, 0x1e270231, 0x1e312000,
+                            0x5400004a, 0x1e302800]}
+
+def _emit_words(ctx, words, back=None):
+    for w in words:
+        if w is None: ctx.emit(ADRP(16, ctx.here(), ctx.state))
+        elif w == 'BACK': ctx.emit(B(ctx.here(), back))   # out: back to the instruction after the site; a table may follow
+        else: ctx.emit(w)
+
+def pane_wide(ctx, off):
+    """Panes of a screen-wide layout, before the build (trial): the game's pane build (main+0x32ab8) passes each pane's resource (x3, from build state +0x130) and
+    the layout (x0) to the layout's BuildPaneObj. The layouts are as wide as the screen (layout_size), but their panes keep the file's sizes and places, so the map,
+    clipped by 2250-wide panes and masked by 1920-wide ones, stopped short of the edges and was dimmed beyond 16:9, and the HUD and the map's side columns stayed in
+    the middle 16:9 (2026-12-02). Written into the resource (the loaded archive in the heap) before the pane is built, in a layout as wide as the output (1920 in the
+    file) or as the layout space (1280): a pane at least 0.34375 of the 16:9 width from the middle (660 / 440) moves out by half the extra width (hstriepe: the HUD
+    to the edges too), marked with 1/1024 so a resource built again is not moved again; a pane (not a part) as wide as the 16:9 width up to 1.25 times it grows
+    by the extra width (a widened width lies above the range). At 16:9 (+0x64 = 0) nothing changes. x16, x17 and s16-s22 are dead here (a call follows).
+    A taller screen (+0x48) runs _tall_pane_words first: named HUD widgets to the nearer edge, the menus' bottom bars down, backdrops as tall as the screen"""
+    ctx.site(off, '274041b9')   # ldr w7,[x1,#0x140]
+    start = ctx.here()
+    _emit_words(ctx, _tall_pane_words)   # its last branch goes past its table, to the wide words
+    _emit_words(ctx, _pane_build_words, off + 4)
+    ctx.put(off, [B(off, start)], 'screen-shaped layouts: side panes moved out by half the extra width, full-width panes grown by it; taller: the HUD\'s corner widgets and the menus\' bottom bars moved to the top / bottom by half the extra height, backdrops grown by it (state page; 0 = the file\'s own)')
+
+def anim_wide(ctx, off, orig, reg):
+    """Animated panes (trial): a layout animation's pane curves (FLPA) are applied by a store str s0,[<pane+0x30>,<target>,lsl#2] (translate, rotate, scale, size
+    as floats; target 0 = x, 8 = the width): main+0x10c24f4 (x25, w8; the one the game runs, probed) and main+0x10ddcd0 (x10, w12; the library's other path, not
+    seen running). The map's AppMap_00_MiniMap animation keys N_Cut_00, N_Capture_00, P_MapCapture_00 and Black8_01 to 2250 wide (the blur captures to 1920) when
+    the map opens, undoing pane_wide; slide-ins key x. The same rules for an animated x (|x| >= 660 moves out by half the extra width) and width (1920-2400 grows
+    by it); TotK's layouts are all 1920 wide. x16 / x17 and s16-s19 are dead at both sites (no value lives in them across the loop's calls)"""
+    ctx.site(off, orig)
+    start = ctx.here()
+    _emit_words(ctx, _tall_anim_words[reg])
+    _emit_words(ctx, _anim_words[reg])
+    ctx.emit(B(ctx.here(), off + 4))
+    ctx.put(off, [B(off, start)], 'animated panes: x beyond 660 moved out by half the extra width, a width 1920-2400 grown by it; taller: the minimap and the pause menu\'s footer down by half the extra height, a height 1080-1344 grown by it (state page; 0 = the curve\'s own)')
+
+# The screen-shape functions, located by whole-function fingerprint (so only in 1.4.3, the build they were found in) next to the anchored frame-step rule rather than as its
+# others: that rule's others are all or nothing, and a screen function missing in another build must leave the 60 fps stubs in. find_frame_step_and_shape locates them once
+# the frame step is found (each one missing is left out, with a line in the rewriter's log) and stub_and_shape writes their stubs after the frame step's, with its state page
+_screen_fns = {
+    'nnMain': {'size': 1000, 'fingerprints': ['007877f263879acf6e83e3dcd7fbf3506ce867834cf9c08e6a6ba0d36a1acba3']},   # main+0xbdb440 (screen shape, trial)
+    'window crop': {'size': 992, 'fingerprints': ['79985a077b5ba88c85e3ef3ae92a0a017b7ed3f876c552554dbe88de2de0acd5']},   # main+0x3dc9a8 (screen shape, trial)
+    'render config a': {'size': 408, 'fingerprints': ['dbbd95f0e08f8a20a941ad0d960b1fcd80a863cb1c1c27403063bf7a7d318f3a']},   # main+0xd080c4 (screen shape, trial)
+    'render config b': {'size': 4616, 'fingerprints': ['041959b3a568228fbb70d67eb6bf98a8ecc57260f30870250012fb282bf0f138']},   # main+0xd3f3d8 (screen shape, trial)
+    'render config c': {'size': 1032, 'fingerprints': ['e191cd1c95f4a862af2c3787f544ff819cda04594cd268c80865388d700f5fa5']},   # main+0xd40988 (screen shape, trial)
+    'camera params': {'size': 1636, 'fingerprints': ['a35f0fae1cab74ca5e948cb24c4302896915b1361dc94b2046ff17fe00d35471']},   # main+0x1aa0750 (screen shape, trial)
+    'layout build': {'size': 1716, 'fingerprints': ['f7adfdb9796f4124ea1f62d77bb7ad9e481c9302138cf62efcabc09a298b1928']},   # main+0x10c58e0 (screen shape, trial)
+    'layout lyt1': {'size': 40, 'fingerprints': ['df6c14701a3314b78f799a23f9e3eedc4e208a41013959c0c948bbb959180d23']},   # main+0x32be4 (screen shape, trial)
+    'pane build': {'size': 80, 'fingerprints': ['d495add8fc6fa99ed8d18692e3407ba80aed3e9f9a9827d95c8d9d327d209663']},   # main+0x32ab8 (screen shape, trial)
+    'pane anim': {'size': 1424, 'fingerprints': ['b7d2562f6167f8fcd8b47d4b6f614890522cde9a1ba8e02b44341b369038bbfc']},   # main+0x10dd860 (screen shape, trial)
+    'pane anim game': {'size': 2580, 'fingerprints': ['5b454be61ae62423bfad672d8550cb310569687c697ecaaaf94dfa174ee208ca']},   # main+0x10c22c0 (screen shape, trial)
+    'proj setFovy': {'size': 92, 'fingerprints': ['86c0cfda28a66c7e8550503c618b9a0152b41447d7f4a67af6b47a5140604132']},   # main+0x27d53d8 (taller screen)
+    'proj set': {'size': 108, 'fingerprints': ['1f550a7a3faf9372392a623e14c2d7411617a206a4ddae99e4d433d9f4208564']},   # main+0xd42730 (taller screen)
+    'proj ctor': {'size': 212, 'fingerprints': ['c699c155a0b6d17089998405418e6e52758db75c38ce029966c476da8ccdd21a']},   # main+0xc025fc (taller screen)
+    'proj matrix': {'size': 204, 'fingerprints': ['b62810dc70747e6eaeeab5e652c724d93ed0672a034b91540b7415f3c51fb310']},   # main+0x27d5438 (taller screen)
+    'proj inline a': {'size': 14980, 'fingerprints': ['39745e6467e235f21a99829395465f948cf11098bd2a43546c1fe6261aac2a02']},   # main+0x4e88e4 (taller screen)
+    'proj inline b': {'size': 4912, 'fingerprints': ['a1862dfd622fed28fe6722291472bf34c1609280ff045c9a55bee967b5c20564']},   # main+0x628460 (taller screen)
+    'proj inline c': {'size': 1440, 'fingerprints': ['7566e0a0d469c452d46e5eac921a1a9e6ebde7e937517ef45d92a85a7cfed225']},   # main+0xb432bc (taller screen)
+}
+
+def screen_shape(ctx, o):
+    """The screen-shape trial's sites, o the offsets of _screen_fns' functions (a missing one is skipped)"""
+    if o.get('nnMain') is not None:
+        screen_size(ctx, o['nnMain'])
+        # The framework's virtual frame buffer (trial, stage 1): nnMain passes 1280.0x720.0 as one word (sp+0x18, nnMain+0x264) to the graphics system's
+        # initialisation (main+0xbe02a8, nvnDeviceInitialize); its width becomes the float layout width (state +0x6c; 0 = the game's own)
+        screen_pair(ctx, o['nnMain'] + 0x264, 'e80f00f9', 8, 0x6c, 'virtual frame buffer as large as the layout space (state page float layout width / height; 0 = 1280.0x720.0)', 0x50)
+    if o.get('window crop') is not None: screen_crop(ctx, o['window crop'])
+    screen_config(ctx, o)
+    if o.get('camera params') is not None: screen_camera(ctx, o['camera params'])
+    if o.get('layout build') is not None: layout_size(ctx, o['layout build'] + 0x3f8, '602a00bd')   # str s0,[x19,#0x28]
+    if o.get('layout lyt1') is not None: layout_size(ctx, o['layout lyt1'] + 0x8, '002800bd')       # str s0,[x0,#0x28]
+    if o.get('layout build') is not None: layout_height(ctx, o['layout build'] + 0x408, '602e00bd')   # str s0,[x19,#0x2c]
+    if o.get('layout lyt1') is not None: layout_height(ctx, o['layout lyt1'] + 0x18, '002c00bd')      # str s0,[x0,#0x2c]
+    if o.get('tanf') and o.get('atanf'): screen_fov(ctx, o, o['tanf'], o['atanf'])
+    if o.get('pane build') is not None: pane_wide(ctx, o['pane build'] + 0x14)   # ldr w7,[x1,#0x140]
+    if o.get('pane anim') is not None: anim_wide(ctx, o['pane anim'] + 0x470, '40792cbc', 'w12')   # str s0,[x10,x12,lsl#2]; cmp w12,#8
+    if o.get('pane anim game') is not None: anim_wide(ctx, o['pane anim game'] + 0x234, '207b28bc', 'w8')   # str s0,[x25,x8,lsl#2]; cmp w8,#8
+    if o.get('nnMain') is not None and o.get('camera params') is not None:
+        ctx.capabilities.add('SCREEN_ASPECT')   # the launcher's Aspect ratio row (settings.tsv: fixups:SCREEN_ASPECT): the display size and the camera's ratio went in
+
+_shape = {}   # the screen-shape functions find_frame_step_and_shape located in the module being rewritten (one module a run)
+
+def find_frame_step_and_shape(fn):
+    """find_frame_step, then the screen-shape functions by fingerprint in the same module (a missing one is left out)"""
+    res = find_frame_step(fn)
+    _shape.clear(); missing = []
+    for label, f in _screen_fns.items():
+        try: _shape[label] = fn.module.locate(f['size'], f['fingerprints'])
+        except MatchError: missing.append(label)
+    for name in ('tanf', 'atanf'):   # the import stubs the fovy stubs call: the target of a direct call to each
+        calls = fn.module.callers(name)
+        start = next(iter(calls), None)
+        if start is None: missing.append(name); continue
+        w = struct.unpack_from('<I', fn.module.image, start + calls[start][0])[0]
+        _shape[name] = start + calls[start][0] + _signed(w & 0x3ffffff, 26) * 4
+    print('screen shape: ' + (f'left out {", ".join(missing)} (not exactly one matching function)' if missing else 'all functions found'))
+    return res
+
+def stub_and_shape(ctx):
+    """The frame step's stubs, then the screen shape's (state page +0x58..+0x6c, loader.c; all zero at 16:9, so every screen stub runs the game's own instructions)"""
+    stub(ctx)
+    screen_shape(ctx, _shape)
+
 
 # Anchored on the one caller of nn::oe::TryPopNotificationMessage (read1, which calls step directly), locating all six functions and verifying every site's instructions, branches and
 # dead registers in each build's code: survives updates that move code or change register allocation (1.4.3 checked byte-identical; 1.4.2's x25/s9 menu fade variant covered) or inline
 # the menu fade's function into its caller (1.5.0).
 MATCH_FRAME_STEP = {'main': [
-    {'name': '60 fps frame step and render scale', 'calls': _anchor, 'others': _others, 'find': find_frame_step, 'stub': stub,
+    {'name': '60 fps frame step and render scale', 'calls': _anchor, 'others': _others, 'find': find_frame_step_and_shape, 'stub': stub_and_shape,
      'reviewed': [
          {'step': (0x18, 0x110), 'read1': (0x34, 0x4c, 19), 'read2': (0x4c, 0x58, 22), 'fade': (0x130, 24, 10), 'swap': (0x1a4, 0x3940a261), 'view': (0x9c, 0x15c)},   # 1.4.3
          {'step': (0x18, 0x110), 'read1': (0x34, 0x4c, 19), 'read2': (0x4c, 0x58, 22), 'fade': (0x130, 25, 9), 'swap': (0x1a4, 0x3940a261), 'view': (0x9c, 0x15c)},    # 1.4.2 fade registers (x25/s9)

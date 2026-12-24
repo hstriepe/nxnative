@@ -251,6 +251,18 @@ class LauncherSettingsTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, 'SETTINGS_PLATFORM must be ios or mac'):
             build(WONDER, 'nvn', 'mca')
 
+    def test_picture_shape_requires_the_rewriter_capability(self):
+        games = ('0400486024DEC000', BOTW, '01006F8002326000')
+        for gid in games:
+            self.assertNotIn('DM_SCREEN_ASPECT', build(gid, 'nvn'))
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'GFXAPI': 'nvn', 'SETTINGS_PLATFORM': 'ios'}):
+            (Path(tmp) / 'main.fixups.tsv').write_text('# SCREEN_ASPECT\t1\n', encoding='utf-8')
+            for gid in games:
+                with self.subTest(gid=gid):
+                    rows = settings.build(gid, tmp, Path(tmp) / 'control.nacp')['settings']
+                    shape = next(row for row in rows if row['env'] == 'DM_SCREEN_ASPECT')
+                    self.assertEqual(shape['default'], 'auto')
+
     def test_malformed_platform_defaults_are_rejected(self):
         for default in ('1|', '|0', '1|0|1'):
             with self.subTest(default=default), tempfile.TemporaryDirectory() as tmp:
@@ -262,11 +274,11 @@ class LauncherSettingsTests(unittest.TestCase):
 
     def test_meta_fields_and_the_schema_version(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(settings.nacp, 'languages', return_value=['en-US', 'ja']), patch.dict(os.environ, {'GFXAPI': 'nvn'}):
-            (Path(tmp) / 'main.fixups.tsv').write_text('# RENDER_SCALE\t1\n')   # the render scale row's condition
+            (Path(tmp) / 'main.fixups.tsv').write_text('# RENDER_SCALE\t1\n# SCREEN_ASPECT\t1\n')   # the render scale and aspect ratio rows' conditions
             listed = settings.build(BOTW, tmp, Path(tmp) / 'control.nacp')
         rows = {s['env']: s for s in listed['settings']}
         self.assertEqual(listed['schema'], 1)
-        self.assertEqual([e for e, s in rows.items() if s.get('level') == 'basic'], ['DM_FPS_TARGET', 'DM_RENDER_SCALE', 'DM_OPMODE', 'DM_LANG', 'DM_RUMBLE', 'DM_NETWORK'])
+        self.assertEqual([e for e, s in rows.items() if s.get('level') == 'basic'], ['DM_FPS_TARGET', 'DM_RENDER_SCALE', 'DM_OPMODE', 'DM_LANG', 'DM_RUMBLE', 'DM_NETWORK', 'DM_SCREEN_ASPECT'])
         self.assertEqual((rows['DM_NETWORK']['on'], rows['DM_NETWORK']['off'], rows['DM_NETWORK']['default']), ('lan', 'off', 'off'))
         self.assertEqual(rows['DM_RUMBLE_GAIN']['needs'], 'DM_RUMBLE=1')
         self.assertFalse({'level', 'needs'} & set(rows['DM_METAL_HUD']), 'a row without meta has no optional fields')

@@ -1,6 +1,9 @@
 // Launcher settings, validation and persistence. Shared by the iOS UI, the Mac app's settings window (dm/mac/Launcher.swift) and the native storage regression test.
 import Foundation
 import Combine
+#if os(macOS)
+import AppKit
+#endif
 
 struct Setting: Decodable, Identifiable {
     let env, kind, label, note, def: String
@@ -144,35 +147,49 @@ final class LauncherModel: ObservableObject {
 
     var handheld: Bool { (values["DM_OPMODE"] ?? "1") == "0" }   // the chosen console mode
 
-    private static func formattedRangeLabel(_ s: Setting, _ v: Double, handheld: Bool) -> String? {
+    private static func formattedRangeLabel(_ s: Setting, _ v: Double, handheld: Bool, shape k: (w: Double, h: Double) = (1, 1)) -> String? {
         guard v.isFinite, let pct = Int(exactly: (v * 100).rounded()) else { return nil }
         let p = "\(pct) %"
         guard let b = s.base else { return p }
         let size = handheld ? b.handheld : b.docked
         guard size.count == 2 else { return p }
-        guard let w = Int(exactly: (Double(size[0]) * v).rounded()),
-              let h = Int(exactly: (Double(size[1]) * v).rounded()) else { return nil }
+        guard let w = Int(exactly: (Double(size[0]) * k.w * v).rounded()),
+              let h = Int(exactly: (Double(size[1]) * k.h * v).rounded()) else { return nil }
         return "\(w) × \(h) (\(p))"
     }
 
     // A range's label: its percentage, with the size in pixels for the chosen console mode when the list has the base size (the render scale)
-    static func rangeLabel(_ s: Setting, _ v: Double, handheld: Bool) -> String {
-        formattedRangeLabel(s, v, handheld: handheld) ?? String(v)
+    static func rangeLabel(_ s: Setting, _ v: Double, handheld: Bool, shape: (w: Double, h: Double) = (1, 1)) -> String {
+        formattedRangeLabel(s, v, handheld: handheld, shape: shape) ?? String(v)
     }
     func rangeLabel(_ s: Setting, _ v: Double) -> String {
-        Self.rangeLabel(s, v, handheld: handheld)
+        Self.rangeLabel(s, v, handheld: handheld, shape: shapeFactor())
     }
 
     // Safe display state for a range row: only finite in-range values with valid bounds construct a Slider and formatted label;
     // out-of-range, nonfinite or unparseable locked overrides render verbatim without a Slider.
-    static func rangeDisplay(_ s: Setting, raw: String, handheld: Bool) -> RangeDisplay {
+    static func rangeDisplay(_ s: Setting, raw: String, handheld: Bool, shape: (w: Double, h: Double) = (1, 1)) -> RangeDisplay {
         guard let spec = s.rangeSpec,
               let n = s.validRangeValue(raw),
-              let label = formattedRangeLabel(s, n, handheld: handheld) else { return .raw(raw) }
+              let label = formattedRangeLabel(s, n, handheld: handheld, shape: shape) else { return .raw(raw) }
         return .slider(value: n, bounds: spec.bounds, step: spec.step, label: label)
     }
     func rangeDisplay(_ s: Setting) -> RangeDisplay {
-        Self.rangeDisplay(s, raw: values[s.env] ?? s.def, handheld: handheld)
+        Self.rangeDisplay(s, raw: values[s.env] ?? s.def, handheld: handheld, shape: shapeFactor())
+    }
+    // The picture's size against 16:9 for the chosen Aspect ratio (DM_SCREEN_ASPECT), as the host sets it (loader.c): a taller one keeps the width, a wider one the height, up to 2.4:1.
+    // Match screen is the Mac's main screen when the game has a picture of that shape (front_screen_aspect_auto); on the iPhone the size in pixels is not shown
+    func shapeFactor() -> (w: Double, h: Double) {
+        guard let s = settings.first(where: { $0.env == "DM_SCREEN_ASPECT" }) else { return (1, 1) }
+        let choice = values[s.env] ?? s.def, wide = s.options?.contains { (Double($0.first ?? "") ?? 0) >= 1.79 } ?? false
+        let tall = s.options?.contains { let v = Double($0.first ?? "") ?? 0; return v >= 1.3 && v < 1.77 } ?? false   // a game whose stubs follow only wider screens offers no taller shape
+        var a = Double(choice) ?? 0
+        #if os(macOS)
+        if choice == "auto", let sc = NSScreen.main { let h = sc.frame.height - sc.safeAreaInsets.top; if h > 0 { a = sc.frame.width / h } }
+        #endif
+        if a >= 1.79 && a <= 3.6 && wide { return ((1080 * Swift.min(a, 2.4) / 24).rounded() * 24 / 1920, 1) }
+        if a >= 1.3 && a < 1.77 && tall { return (1, (1920 / a / 48).rounded() * 48 / 1080) }
+        return (1, 1)
     }
     private var micDeviceChanged: Bool {
         #if os(macOS)

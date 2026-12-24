@@ -244,6 +244,8 @@ def header_one(g):
     if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_.]{0,30}', ufc): sys.exit(f'{g.id}: ue_fps_cvar must be a console variable name: {ufc}')
     ps = g.get('present_snap', 'off')   # present snapshots by default (nvn_mtl.m mtl_snap_on; DM_PRESENT_SNAP and the iOS launcher's Frame buffering override it): on / off
     if ps not in ('on', 'off'): sys.exit(f'{g.id}: present_snap must be on or off: {ps}')
+    mf = g.get('movie_fill', 'off')   # the game stretches a pre-rendered movie across a picture wider than 16:9 (screen_aspect): while one plays the side bars show the whole picture at 16:9 (hle_nvn.c side_bars_crop): on / off
+    if mf not in ('on', 'off'): sys.exit(f'{g.id}: movie_fill must be on or off: {mf}')
     if g.get('pso_mtl4', ''): print(f'{g.id}: pso_mtl4 is ignored: Metal 4 pipelines run by default for every NVN game on Mac and iOS (DM_PSO_MTL4=0 turns them off)', file=sys.stderr)
     if g.get('pso_gpu', ''): print(f'{g.id}: pso_gpu is ignored: iOS offline pipeline archives are selected by --gpu / DM_PSO_GPUS (default none)', file=sys.stderr)
     if g.get('enc_thread', ''): print(f'{g.id}: enc_thread is ignored: Metal encoding runs on its own thread for every game (DM_NVN_ENC_THREAD=0 turns it off)', file=sys.stderr)   # a profile written before the key went (a build folder's derived one)
@@ -321,6 +323,8 @@ def header_one(g):
          f'#define DM_GAME_SNOWDROP_LARGE {sp_mb[0] << 20:#x}ull',   # Snowdrop three-pool compact layout in bytes when alias_room() < 12 GB (hle_svc.c snowdrop_pools)
          f'#define DM_GAME_SNOWDROP_512K {sp_mb[1] << 20:#x}ull',
          f'#define DM_GAME_SNOWDROP_64K {sp_mb[2] << 20:#x}ull',
+         f'#define DM_GAME_SCREEN_ASPECT {("off", "on", "wide", "wider").index(g.get("screen_aspect", "off"))}',   # stubs that follow a screen of another shape than 16:9 (DM_SCREEN_ASPECT): off / on (taller ones) / wide (taller and wider ones) / wider (wider ones only)
+         f'#define DM_GAME_MOVIE_FILL {int(mf == "on")}',   # a movie stretched across a wider picture is shown whole at 16:9, not its middle (hle_nvn.c side_bars_crop)
          f'#define DM_GAME_DISPLAY_VERSIONS {vers}',
          f'#define DM_GAME_PRESENT_DISPLAY {int(pi == "display")}',
          f'#define DM_GAME_CORE_PREEMPT {int(cp == "on")}',

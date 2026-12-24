@@ -5,10 +5,11 @@
 #   ksys::VFR::updateInterval, sead::ControllerBase::updateDerivativeParams_, and Havok
 #   world/body deactivation pacing sites.
 # - render scale: anchored on the uking_dynamic_resolution_ratio shader uniform string.
+# The fork's screen shape (DM_SCREEN_ASPECT) is bound to 1.9.0: screen_step, in STUBS, at fixed addresses.
 import bisect
 import struct
 from loader_census import adrp, got_values
-from nso_asm import ADRP, B, BL, CBNZW, LDRX
+from nso_asm import ADDI, ADRP, B, BL, CBNZW, LDRX
 from nso_match import Function, MatchError, _pc_relative, _relative, _signed, adrp_add_target
 
 
@@ -986,6 +987,540 @@ def render_step(ctx):
     fs_put(skip_site, [B(skip_site, start)], 'scale apply block taken every frame when the host render scale is not 1.0')
 
 
+_render_190 = (0x12666e4, {'apply': 0x19c, 'skip': 0x188, 'skip_target': 0x26c, 'orig': 0xf940ae88, 'scale_reg': 8})   # the dynamic-resolution method of 1.9.0
+
+
+def screen_step(ctx):
+    """1.9.0's screen shape (the fork's DM_SCREEN_ASPECT) at fixed addresses, after the render scale: a build in STUBS gets no MATCH_STUBS (patch_nso.py), so this places both"""
+    if not ctx.state:
+        return
+    ctx.base, ctx.found = _render_190
+    render_step(ctx)
+    here, emit, fs_site, fs_put, FS_STATE_OFF = ctx.here, ctx.emit, ctx.site, ctx.put, ctx.state
+    # Screen shape: a screen taller than 16:9 (the iPhone Duo's, about 1.43:1) gets a picture of its own shape instead of a stretched
+    # or cut one. The game's sizes are constants: the output size static [main+0x1e43dc0] (1920x1080; set in nnMain and by its getter main+0x1261880) that sizes the
+    # framework's window textures, the layout size static [main+0x1e43dd0] (1280x720; nnMain, getter main+0x12618dc), and the display mode switch main+0x1266074, which
+    # sets the display size and viewport for docked (1920x1080) and handheld (1280x720, and the 720.0 of its scaled case). Each height becomes the host's when it set one
+    # (state +0x48 u32 output height, +0x4c u32 layout height, +0x50 float layout height; loader.c from DM_SCREEN_ASPECT; 0 = the game's own). The widths stay, so the
+    # 3D views (1600 wide docked, scaled from the output size) grow in height too. x16 is free at every site: nnMain's sites follow a call through the PLT
+    # A screen wider than 16:9 (an ultrawide display's 2.37:1) is the same the other way round: the heights stay and each width becomes the host's (state +0x64 u32
+    # output width, +0x68 u32 layout width, +0x6c float layout width; 0 = the game's own): 2568x1080 with a 1712x720 layout space at 2.37. Where width and height are
+    # one 64-bit pair the same stub sets both halves (wload / wapply); a width in an instruction of its own has its own site (wider)
+    def taller(site, orig, load, apply, why, wload=0, wapply=0):
+        fs_site(site, orig)
+        start = here(); emit(struct.unpack('<I', bytes.fromhex(orig))[0])   # the original instruction
+        for l, a in ((load, apply), (wload, wapply)):
+            if not l: continue
+            emit(ADRP(16, here(), FS_STATE_OFF))
+            for w in (l, 0x34000050, a):   # ldr w16,[x16,#off]; cbz w16,+8 (0: the game's size); the host's height (width)
+                emit(w)
+        emit(B(here(), site + 4))
+        fs_put(site, [B(site, start)], why)
+    def wider(site, orig, load, apply, why): taller(site, orig, load, apply, why)
+    OUTW, LAYW, LAYWF, VIEWWF = 0xb9406610, 0xb9406a10, 0xb9406e10, 0xb940e610   # ldr w16,[x16,#0x64] / #0x68 / #0x6c / #0xe4 (the docked 3D view's width, a float)
+    LO8, LO9, LO10, W3 = 0xb3407e08, 0xb3407e09, 0xb3407e0a, 0x2a1003e3   # bfxil x8 / x9 / x10,x16,#0,#32 (the pair's width); mov w3,w16
+    OUT, LAY, LAYF = 0xb9404a10, 0xb9404e10, 0xb9405210   # ldr w16,[x16,#0x48] / #0x4c / #0x50
+    HI9, HI8, W4, W9 = 0xb3607e09, 0xb3607e08, 0x2a1003e4, 0x2a1003e9   # bfi x9 / x8,x16,#32,#32 (the pair's height); mov w4,w16; mov w9,w16
+    for site, orig, load, apply, why, wload, wapply in (
+            (0xc61ef4, '0987c0f2', OUT, HI9, 'output size static, nnMain: 1920x1080 → the host\'s height or width', OUTW, LO9),
+            (0xc61f28, '0987c0f2', OUT, HI9, 'output size static, nnMain (second path)', OUTW, LO9),
+            (0x12618c4, '0987c0f2', OUT, HI9, 'output size static, its getter', OUTW, LO9),
+            (0xc61f5c, '085ac0f2', LAY, HI8, 'layout size static, nnMain: 1280x720 → the host\'s layout height or width', LAYW, LO8),
+            (0x1261920, '095ac0f2', LAY, HI9, 'layout size static, its getter', LAYW, LO9),
+            (0x12660d4, '0887c0f2', OUT, HI8, 'docked display size 1920x1080', OUTW, LO8),
+            (0x12660f0, '04878052', OUT, W4, 'docked viewport height 1080', 0, 0),
+            (0x1266124, '085ac0f2', LAY, HI8, 'handheld display size 1280x720', LAYW, LO8),
+            (0x1266188, '045a8052', LAY, W4, 'handheld viewport height 720', 0, 0),
+            (0x1266134, '8986a852', LAYF, W9, 'scaled display height 720.0', 0, 0)):
+        taller(site, orig, load, apply, why, wload, wapply)
+    for site, orig, load, apply, why in (
+            (0x1266104, '03f08052', OUTW, W3, 'docked viewport width 1920'),
+            (0x1266180, '03a08052', LAYW, W3, 'handheld viewport width 1280'),
+            (0x1266140, '0894a852', LAYWF, 0x2a1003e8, 'scaled display width 1280.0'),
+            (0x12661cc, '0994a852', LAYWF, 0x2a1003e9, '1280.0 over the 3D view\'s width (0.8 docked): the layout width over the wider view\'s'),
+            # the 3D view's width over its full width for the mode (1600.0 docked, 1280.0 handheld; the resolution scale handed on at main+0x1264c3c), twice
+            (0x1266208, '0899a852', VIEWWF, 0x2a1003e8, 'the docked 3D view\'s full width 1600.0 (resolution scale)'),
+            (0x1266210, '0894a852', LAYWF, 0x2a1003e8, 'the handheld 3D view\'s full width 1280.0 (resolution scale)'),
+            (0x1266918, '0899a852', VIEWWF, 0x2a1003e8, 'the docked 3D view\'s full width 1600.0 (resolution scale, second place)'),
+            (0x1266920, '0894a852', LAYWF, 0x2a1003e8, 'the handheld 3D view\'s full width 1280.0 (resolution scale, second place)')):
+        wider(site, orig, load, apply, why)
+    # The display mode switch also keeps the display's width and the 3D view's as floats ([x19+0x1210]: 1920.0 and 1600.0 docked, 1280.0 twice handheld), stored as
+    # one 64-bit pair: the host's pair instead when it set one (state +0xe0 docked: the output width and 5/6 of it; +0xe8 handheld: the layout width twice)
+    for site, load, why in ((0x12660cc, 0xf9407210, 'docked display width and 3D view width (1920.0, 1600.0)'),      # ldr x16,[x16,#0xe0]
+                            (0x126611c, 0xf9407610, 'handheld display width and 3D view width (1280.0 twice)')):    # ldr x16,[x16,#0xe8]
+        fs_site(site, '680a09f9')   # str x8,[x19,#0x1210]
+        start = here(); emit(ADRP(16, here(), FS_STATE_OFF))
+        for w in (load, 0xb4000050, 0xaa1003e8, 0xf9090a68):   # cbz x16,+8; mov x8,x16; the original store
+            emit(w)
+        emit(B(here(), site + 4))
+        fs_put(site, [B(site, start)], why)
+    # The game's conversions between output pixels and the 1280x720 layout space, and the layout objects built with that size: each takes the layout height too, while
+    # its bit of state +0x54 is set (loader.c DM_SCREEN_ASPECT_SITES, all by default), so one build can try them one by one. 720.0 constants: main+0xdf19ac divides the
+    # output size by (1280, 720) for the layout scale; the others pair 720.0 with 1280.0 the same way. 1280x720 pairs: layout objects' defaults
+    def taller_bit(site, orig, bit, load, apply, why, wload=0, wapply=0):
+        fs_site(site, orig)
+        start = here(); emit(struct.unpack('<I', bytes.fromhex(orig))[0])
+        emit(ADRP(16, here(), FS_STATE_OFF))
+        pairs = [(l, a) for l, a in ((load, apply), (wload, wapply)) if l]
+        emit(0xb9405610); emit(0x36000000 | bit << 19 | (1 + 4 * len(pairs)) << 5 | 16)   # ldr w16,[x16,#0x54]; tbz w16,#bit,back
+        for l, a in pairs:
+            emit(ADRP(16, here(), FS_STATE_OFF))
+            for w in (l, 0x34000050, a):
+                emit(w)
+        emit(B(here(), site + 4))
+        fs_put(site, [B(site, start)], why)
+    W8, W23, HI10 = 0x2a1003e8, 0x2a1003f7, 0xb3607e0a   # mov w8,w16; mov w23,w16; bfi x10,x16,#32,#32
+    for bit, (site, orig, load, apply, why) in enumerate((
+            (0xdf19ac, '8886a852', LAYF, W8, '720.0: output size / layout size (the layout scale)'),
+            (0xde85dc, '8986a852', LAYF, W9, '720.0 with 1280.0 (screen position in layout space)'),
+            (0xdea070, '8886a852', LAYF, W8, '720.0 with 1280.0 (screen position / layout size)'),
+            (0xdea678, '8886a852', LAYF, W8, '720.0 with 1280.0'),
+            (0xe27b44, '9786a852', LAYF, W23, '720.0 stored with 1280.0'),
+            (0xf6e798, '8986a852', LAYF, W9, '720.0 with 1280.0 (screen position)'),
+            (0x100817c, '8886a852', LAYF, W8, '720.0 with 1280.0 passed as a layout size'),
+            (0x1544644, '8886a852', LAYF, W8, '720.0 with 1280.0'),
+            (0x1059730, '085ac0f2', LAY, HI8, '1280x720 layout size of an object'),
+            (0x106bb6c, '085ac0f2', LAY, HI8, '1280x720 default sizes of a layer'),
+            (0x13f9704, '085ac0f2', LAY, HI8, '1280x720 passed as a size'),
+            (0xef1388, '0a5ac0f2', LAY, HI10, '1280x720 in a descriptor'))):
+        taller_bit(site, orig, bit, load, apply, why, *((LAYW, {HI8: LO8, HI10: LO10}[apply]) if load == LAY else ()))
+    # The 1280.0 each of those 720.0 is paired with, in an instruction of its own before it (the same bit): the layout width of a wider screen. main+0x1544644's 720.0
+    # stands alone (a position from 1000.0 and other constants)
+    for bit, site, orig, apply, why in (
+            (0, 0xdf19a4, '0894a852', W8, '1280.0: output size / layout size (the layout scale)'),
+            (1, 0xde85c0, '0994a852', W9, '1280.0 with 720.0 (screen position in layout space)'),
+            (2, 0xdea05c, '0894a852', W8, '1280.0 with 720.0 (screen position / layout size)'),
+            (3, 0xdea650, '0894a852', W8, '1280.0 with 720.0'),
+            (4, 0xe27b64, '0894a852', W8, '1280.0 stored with 720.0 (a pane\'s width, scaled)'),
+            (4, 0xe27ba4, '0894a852', W8, '1280.0 stored with 720.0 (the second pane\'s width)'),
+            (5, 0xf6e77c, '0994a852', W9, '1280.0 with 720.0 (screen position)'),
+            (6, 0x1008170, '0894a852', W8, '1280.0 with 720.0 passed as a layout size')):
+        taller_bit(site, orig, bit, LAYWF, apply, why)
+    taller_bit(0xe27b90, '8886e8f2', 4, LAYWF, LO8, '1280.0 x 720.0 float pair stored as a pane\'s size: the layout width')
+    # The field of view: the camera's projection takes its view's ratio, so a taller view keeps the vertical angle and shows less at the sides than at 16:9. To keep the 16:9
+    # view's sides and show more above and below, sead::PerspectiveProjection (fovy +0xa0, sin / cos / tan of half of it +0xa4 / +0xa8 / +0xac, aspect +0xb0) takes a fovy
+    # of 2 atan(tan(fovy / 2) x k) for a view of the screen's ratio, k = (16/9) / ratio, where setFovy_ (main+0xeb4898), the constructor (main+0xeb48f4) and set()
+    # (main+0xeb49a4) compute the half angle. The widened fovy is stored too: what derives a frustum from the fovy and the ratio (the shadow cascades, culling) must see the
+    # view as it is drawn (Mac, a Master Mode save: with only sin / cos / tan widened, the ground under the grass went black in patches that turned with the camera; with no
+    # widening at all they were gone). A fovy read back from a widened view and set again (main+0xeefe68 copies one view's into another) must not widen twice: the last 64
+    # fovys the stubs produced are kept at state +0x100 (+0xfc the next slot), and one of those stays as it is. Views of another ratio (cube maps, shadow maps, 16:9 render
+    # targets) keep theirs. State +0x58 float screen ratio (0 = off), +0x5c float k, +0x60 float tolerance. Each site is followed by a call to sinf, so the calls to tanf and
+    # atanf clobber nothing the function keeps in caller-saved registers; x19 is the projection at all three. The body (clang -c, `nop` where the ADRPs and BLs go):
+    #     adrp x16,state; ldr s1,[x16,#0x58]; fcmp s1,#0; b.eq 9f; <s2 = this view's ratio>; fsub s2,s2,s1; fabs s2,s2; ldr s3,[x16,#0x60]; fcmp s2,s3; b.ge 9f
+    #     ldr w9,[x19,#0xa0]; add x10,x16,#0x100; mov w11,#64; 1: ldr w12,[x10],#4; cmp w12,w9; b.eq 9f; subs w11,w11,#1; b.ne 1b
+    #     fmov s0,<half>; bl tanf; adrp x16,state; ldr s1,[x16,#0x5c]; fmul s0,s0,s1; bl atanf; fmov <half>,s0; fadd s0,s0,s0; str s0,[x19,#0xa0]
+    #     adrp x16,state; ldr w11,[x16,#0xfc]; and w12,w11,#63; add w11,w11,#1; str w11,[x16,#0xfc]; add x10,x16,#0x100; str s0,[x10,w12,uxtw #2]; 9: fmov s0,<half>
+    TANF, ATANF = 0x159ff60, 0x15a0070
+    FOV_BODY = (None, 0xbd405a01, 0x1e202028, 0x540003e0, 'ratio', 0x1e213842, 0x1e20c042, 0xbd406203, 0x1e232040, 0x5400032a,
+                0xb940a269, 0x9104020a, 0x5280080b, 0xb840454c, 0x6b09019f, 0x54000260, 0x7100056b, 0x54ffff81,
+                'half_to_s0', 'tanf', None, 0xbd405e01, 0x1e210800, 'atanf', 's0_to_half', 0x1e202800, 0xbd00a260,
+                None, 0xb940fe0b, 0x1200156c, 0x1100056b, 0xb900fe0b, 0x9104020a, 0xbc2c5940, 'half_to_s0')
+    def fov_stub(site, orig, aspect_word, half_to_s0, s0_to_half):
+        fs_site(site, orig)
+        start = here()
+        for w in FOV_BODY:
+            if w is None: emit(ADRP(16, here(), FS_STATE_OFF))
+            elif w == 'tanf': emit(B(here(), TANF) | 0x80000000)
+            elif w == 'atanf': emit(B(here(), ATANF) | 0x80000000)
+            else: emit({'ratio': aspect_word, 'half_to_s0': half_to_s0, 's0_to_half': s0_to_half}.get(w, w))
+        emit(B(here(), site + 4))
+        fs_put(site, [B(site, start)], 'sead::PerspectiveProjection fovy widened for a view of the screen\'s ratio (more above and below, 16:9 sides), stored widened')
+    fov_stub(0xeb48b8, '0041201e', 0xbd40b262, 0x1e204100, 0x1e204008)   # setFovy_: ratio at [x19,#0xb0], half in s8
+    fov_stub(0xeb4968, '0041201e', 0xbd40b262, 0x1e204100, 0x1e204008)   # constructor: the same
+    fov_stub(0xeb49d0, '2041201e', 0x1e204102, 0x1e204120, 0x1e204009)   # set(): ratio still in s8 (stored after), half in s9
+    # The camera's own fovy: the main camera's getter (main+0x10ee074, [camera]+0x74) feeds two horizontal culling tests (main+0x890238, main+0x97cd28: the horizontal angle
+    # from the fovy and the viewport's ratio, main+0xd57cc0), and the degrees getter (main+0x10ee0a8) two more; they take the widened fovy too, or what stands at the picture's
+    # sides is culled. x16 is free in both (getters with a frame); the degrees one reads its factor through x8 (adrp before the site), made again after the calls
+    def cam_fovy(site, orig, x8_page, why):
+        fs_site(site, orig)
+        back = 17 if x8_page else 16   # the index of the branch back
+        start = here(); emit(struct.unpack('<I', bytes.fromhex(orig))[0]); emit(ADRP(16, here(), FS_STATE_OFF))
+        for w in (0xbd405a01, 0x1e202028, 0x54000000 | (back - 4) << 5,   # ldr s1,[x16,#0x58]; fcmp s1,#0.0; b.eq back (off)
+                  0xbd406201, 0x1e202028, 0x54000004 | (back - 7) << 5,   # ldr s1,[x16,#0x60]; fcmp s1,#0.0; b.mi back (DM_SCREEN_FOV=off: a negative tolerance)
+                  0x1e2c1001, 0x1e210800):                                # fmov s1,#0.5; fmul s0,s0,s1
+            emit(w)
+        emit(B(here(), TANF) | 0x80000000); emit(ADRP(16, here(), FS_STATE_OFF)); emit(0xbd405e01); emit(0x1e210800)   # bl tanf; ldr s1,[x16,#0x5c]; fmul s0,s0,s1
+        emit(B(here(), ATANF) | 0x80000000); emit(0x1e202800)                                                         # bl atanf; fadd s0,s0,s0
+        if x8_page: emit(ADRP(8, here(), x8_page))
+        emit(B(here(), site + 4))
+        fs_put(site, [B(site, start)], why)
+    cam_fovy(0x10ee094, '007440bd', 0, 'main camera fovy getter: widened like the projection (culling tests)')
+    cam_fovy(0x10ee0cc, '007440bd', 0x16a0000, 'main camera fovy getter in degrees: widened like the projection')
+    # The HUD's projection still came out 16:9 (its aspect is stored by other code too), so sead::PerspectiveProjection::doUpdateMatrix (main+0xeb4a44) builds the matrix of
+    # a 16:9 projection with near 1 and far 10000, the HUD camera's, with the screen's ratio and tan(half angle) x k: the same widened vertical angle, nothing else changed.
+    # State +0x74 float 16/9, +0x78 float its tolerance, +0x7c float 10000.0
+    # A projection whose fovy the stubs above already widened (one of the last 64 at state +0x100: a copy of the HUD camera's, read back and set again with its 16:9
+    # aspect) has its tan widened already: it takes the screen's ratio only, or its vertical angle came out widened twice (Mac, a Master Mode save: the map's footprint
+    # trail drawn 0.8 times as tall as the terrain under it, more off the further from the middle). doUpdateMatrix is a leaf: x9-x12 are free
+    fs_site(0xeb4a50, '0188552d')
+    start = here(); emit(0x2d558801); emit(ADRP(16, here(), FS_STATE_OFF))   # ldp s1,s2,[x0,#0xac] (tan, aspect)
+    for w in (0xbd405a10, 0x1e202208, 0x54000320, 0xbd407611, 0x1e313851, 0x1e20c231, 0xbd407a12, 0x1e322220, 0x5400026a,   # ratio on; aspect 16:9
+              0x2d534811, 0x1e2e1013, 0x1e332220, 0x540001e1, 0xbd407e13, 0x1e332240, 0x54000181,                          # near 1, far 10000
+              0x1e204202,                                                                                                  # aspect = ratio
+              0xb940a009, 0x9104020a, 0x5280080b, 0xb840454c, 0x6b09019f, 0x540000a0, 0x7100056b, 0x54ffff81,             # fovy widened already: done
+              0xbd405e11, 0x1e310821):                                                                                     # tan x k
+        emit(w)
+    emit(B(here(), 0xeb4a54))
+    fs_put(0xeb4a50, [B(0xeb4a50, start)], 'PerspectiveProjection matrix: the HUD camera (16:9, near 1, far 10000) takes the screen\'s ratio and a widened vertical angle')
+    # The HUD at the taller screen's edges and the full-screen panes (duo_anchor.c, two entry points; the layout library: pane parent +0x18, translation +0x30, size
+    # +0x50, global matrix +0x70 (ty +0x8c), name +0xb8): duo_calc runs in Pane::Calculate (main+0x276a0) once a pane's global matrix has been computed and before its
+    # children's (main+0x27ae0); it moves a HUD widget at the 720 space's top or bottom edge (or one of the HUD's corner clusters) out by the extra half-height with
+    # everything below it, and stretches a full-screen background to the taller screen, both in the global matrix, which every way of drawing follows (text boxes and
+    # the game's own picture classes draw from it, not through Pane::LoadMtx). duo_size runs at the entry of the two capture panes' Calculate (main+0xf60cc0,
+    # main+0xf59b2c), which draw their children or the screen behind them into a texture of their own size, and makes a full-screen capture of children as tall as the
+    # screen. Nothing changes inside a full-screen cut-out: the map's tiles, icons and the bounding pane its tiles are drawn through scroll and zoom (Mac, a Master Mode
+    # save: the map's scrolling container, at y 1809, had taken the edge rule and its tiles left their icons behind; zoomed in, the bounding pane became full-screen and
+    # its stretch stretched the tiles 1.24 times). The words: `clang -target arm64-apple-macos -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-jump-tables
+    # -fno-asynchronous-unwind-tables -c duo_anchor.c`, its __text as 32-bit words (no relocations: constants are immediates, parameters at state +0x80..+0x9c),
+    # duo_calc at +0, duo_size at +0x3c94. A screen wider than 16:9 has its own rules there (wide_calc; parameters at state +0xa0 the shift, +0xa4 the stretch): the
+    # layouts stay in the middle 16:9, full-width panes reach the screen's sides, and the HUD's side widgets move out to them
+    ANCHOR_WORDS = (
+        'bd4020201e2020085400302052800008bd402421f9400009f940140a9100800beb0b015ffa4601241a9f17ea54000200eb02013ffa451124fa431124fa44112454000160'
+        'bd4070021e202048540000e03942e0087101511f540066c13942e40871017d1f5400666152800008eb02013f54000621bd405002bd4070031e2308441e2388451e202088'
+        '1e244ca4bd4010251e2520805400050bbd405405bd4084061e2608a51e20c0a5bd40142652a895eb1e2701671e2720801e26a4a8540003cb5ea1b8455e21d8a51e253845'
+        '52824deb72a7406b1e2701661e2620a0529374cb72a7588b1e2701661e26c4a0540002445288000872a897481e2701011e2120805298000872a897881e2701011e21a482'
+        '540111c81e2028001e2140611e2020681e234c211e2118001e202840bd005000d65f03c05280030b52a895ec1e27018252824dec72a7406c1e270183529374cc72a7588c'
+        '1e270184aa0003ec140000037100056b540021e0f9400d8cb40021acf940018deb0201bf54ffff41bd405185bd4071861e2608a71e2688a61e2020e81e274cc6bd401027'
+        '1e2720c054fffe2bbd405587bd4085901e3008e71e20c0e7bd4014301e2220c01e30a4e854fffd2b5ea1b8a65e21d8c61e2638a51e2320a01e24c4a054fffc645293b8aa'
+        '72b0238a3942e00c34000c2c5280326b72a0200b4a0a018a1b0b7d4a3942e40c34000b6c4a0c014a1b0b7d4a3942e80c34000aec4a0c014a1b0b7d4a3942ec0c34000a6c'
+        '4a0c014a1b0b7d4a3942f00c340009ec4a0c014a1b0b7d4a3942f40c3400096c4a0c014a1b0b7d4a3942f80c340008ec4a0c014a1b0b7d4a3942fc0c3400086c4a0c014a'
+        '1b0b7d4a3943000c340007ec4a0c014a1b0b7d4a3943040c3400076c4a0c014a1b0b7d4a3943080c340006ec4a0c014a1b0b7d4a39430c0c3400066c4a0c014a1b0b7d4a'
+        '3943100c340005ec4a0c014a1b0b7d4a3943140c3400056c4a0c014a1b0b7d4a3943180c340004ec4a0c014a1b0b7d4a39431c0c3400046c4a0c014a1b0b7d4a3943200c'
+        '340003ec4a0c014a1b0b7d4a3943240c3400036c4a0c014a1b0b7d4a3943280c340002ec4a0c014a1b0b7d4a39432c0c3400026c4a0c014a1b0b7d4a3943300c340001ec'
+        '4a0c014a1b0b7d4a3943340c3400016c4a0c014a1b0b7d4a3943380c340000ec4a0c014a1b0b7d4a39433c0c3400006c4a0c014a1b0b7d4abd405003bd4070021e220864'
+        '1e2288651e2020881e244ca4529b88cb72b40b0b6b0b015f5285072b72bca34b7a4b11441a8813eb7100057f540001e1bd407c051e20c0a552a8440b1e2701661e2620a0'
+        '5288000b72a8974b1e2701651e2544885298000b72a8978b1e2701651e25a48254009269b940b80b528bea0c72ac29ac6b0c017f54000ce1b940bc0b12005d6b5158516b'
+        '710dc17f54000c41528d884b72ae4eabb84b900c6b0b019f54000c2072181d9f54000b60b84ba00c6b0b019f54000b8072181d9f54000ac0b84bb00c6b0b019f54000ae0'
+        '72181d9f54000a2012101d8c340009ecb84bd00c6b0b019f54000a0072181d9f54000940b84be00c6b0b019f5400096072181d9f540008a0b84bf00c6b0b019f540008c0'
+        '72181d9f54000800b940c00c6b0b019f5400082072181d9f54000760b84c100c6b0b019f5400078072181d9f540006c0b84c200c6b0b019f540006e072181d9f54000620'
+        'b84c300c6b0b019f5400064072181d9f54000580b940c40c6b0b019f540005a072181d9f540004e0b84c500c6b0b019f5400050072181d9f54000440b84c600c6b0b019f'
+        '5400046072181d9f540003a0b84c700c6b0b019f540003c072181d9f54000300b940c80c6b0b019f5400032072181d9f54000260b84c900c6b0b019f5400028072181d9f'
+        '540001c0b84ca00c6b0b019f540001e072181d9f54000120b84cb00c6b0b019f5400014072181d9f54000080b940cc0c6b0b019f540000a05291dd0b72b0854b6b0b015f'
+        '540085a13500868814000448bd405005bd4070021e2208a31e2288a41e2020681e234c84bd4010231e2320805400166bbd407c061e20c0c752a8440b1e2701701e3020e0'
+        '540015a5eb06013f54007100eb02013f540073603400eae8fc4740006e0060006e0404406e1c04c04f8190003d801c00d65f03c0bd4000201e2020085400e9a03942e008'
+        '34003e485280326a72a0200a5293b8a972b023894a0901091b0a7d293942e40b34000b6b4a0b01291b0a7d293942e80b34000aeb4a0b01291b0a7d293942ec0b34000a6b'
+        '4a0b01291b0a7d293942f00b340009eb4a0b01291b0a7d293942f40b3400096b4a0b01291b0a7d293942f80b340008eb4a0b01291b0a7d293942fc0b3400086b4a0b0129'
+        '1b0a7d293943000b340007eb4a0b01291b0a7d293943040b3400076b4a0b01291b0a7d293943080b340006eb4a0b01291b0a7d2939430c0b3400066b4a0b01291b0a7d29'
+        '3943100b340005eb4a0b01291b0a7d293943140b3400056b4a0b01291b0a7d293943180b340004eb4a0b01291b0a7d2939431c0b3400046b4a0b01291b0a7d293943200b'
+        '340003eb4a0b01291b0a7d293943240b3400036b4a0b01291b0a7d293943280b340002eb4a0b01291b0a7d2939432c0b3400026b4a0b01291b0a7d293943300b340001eb'
+        '4a0b01291b0a7d293943340b3400016b4a0b01291b0a7d293943380b340000eb4a0b01291b0a7d2939433c0b3400006b4a0b01291b0a7d29528d5aaa72a0c4ca6b0a013f'
+        '54003181bd405002bd4070011e2108421e20c042bd4010231e232040540030abbd408c021e20c0431e2690041e24206054003005bd4084031e20206854002fa0bd405404'
+        '52a882c81e2701051e2520805400010b52a883481e2701051e252080540000881e2010051f051004bd00540452a882c81e2701051e2010061f06140552a883481e270107'
+        '1f061c061e2520801e26a4825400d8081e3010051f0510001e2018809101d008fd403c040d4091016e18048191022008bd4080046e0c04644d4081044f8090216e1c0444'
+        '4f809080ad038001d65f03c01e2020481a9f154937001029f9400c0ab4000fea528000095280000b5280000c5293b8ad72b0238d5280326e72a0200e529d726f72acfc8f'
+        '529e32f072a4b3f03942e15134000db14a0d02231b0e7c633942e54434000b644a0400631b0e7c633942e94434000ae44a0400631b0e7c633942ed4434000a644a040063'
+        '1b0e7c633942f144340009e44a0400631b0e7c633942f544340009644a0400631b0e7c633942f944340008e44a0400631b0e7c633942fd44340008644a0400631b0e7c63'
+        '39430144340007e44a0400631b0e7c6339430544340007644a0400631b0e7c6339430944340006e44a0400631b0e7c6339430d44340006644a0400631b0e7c6339431144'
+        '340005e44a0400631b0e7c6339431544340005644a0400631b0e7c6339431944340004e44a0400631b0e7c6339431d44340004644a0400631b0e7c6339432144340003e4'
+        '4a0400631b0e7c6339432544340003644a0400631b0e7c6339432944340002e44a0400631b0e7c6339432d44340002644a0400631b0e7c6339433144340001e44a040063'
+        '1b0e7c6339433544340001644a0400631b0e7c6339433944340000e44a0400631b0e7c6339433d44340000644a0400631b0e7c636b0f007f540001806b10007f54005200'
+        '7101423f540001213942e5517101863f540000c13942e95171017e3f1a9f1529140000025280002b7100199f540000881100058cf9400d4ab5fff1ca1e20208852000108'
+        '1a9fc50837003348bd405401bd4084051e2508211e20c02152a882c81e2701051e2520205400324bbd408c011e20c02152a844081e2701051e252020540031853942e008'
+        '34000d48528d8a6872ac8d28b940b8096b08013f540030a072181d3f54000c60b84b90096b08013f5400300072181d3f54000bc0b84ba0096b08013f54002f6072181d3f'
+        '54000b20b84bb0096b08013f54002ec072181d3f54000a80b940bc096b08013f54002e2072181d3f540009e0b84bd0096b08013f54002d8072181d3f54000940b84be009'
+        '6b08013f54002ce072181d3f540008a0b84bf0096b08013f54002c4072181d3f54000800b940c0096b08013f54002ba072181d3f54000760b84c10096b08013f54002b00'
+        '72181d3f540006c0b84c20096b08013f54002a6072181d3f54000620b84c30096b08013f540029c072181d3f54000580b940c4096b08013f5400292072181d3f540004e0'
+        'b84c50096b08013f5400288072181d3f54000440b84c60096b08013f540027e072181d3f540003a0b84c70096b08013f5400274072181d3f54000300b940c8096b08013f'
+        '540026a072181d3f54000260b84c90096b08013f5400260072181d3f540001c0b84ca0096b08013f5400256072181d3f54000120b84cb0096b08013f540024c072181d3f'
+        '54000080b940cc096b08013f540024205280030852a895e91e27012152824de972a740691e270125529374c972a758891e270126aa0003e9140000037100050854001ee0'
+        'f9400d29b4001ea9f940012aeb02015f54ffff41bd405127bd4071301e3008f11e3088f01e2022281e314e101e23220054fffe4bbd405531bd4085321e320a311e20c231'
+        'bd4014321e2122001e32a62854fffd4b5ea1b8f05e21da101e3038e71e2520e01e26c4e054fffc84140000f82957200c12005d0b528d2a8872ad8e886b08019f540000a1'
+        '52884ca872a008e86b08017f54000340528bea0872ada9286b08019f540000a1528cec2872a00ca86b08017f54000240528bea0872ac29a86b08019f540000a1528dcd28'
+        '72a00ac86b08017f5400014052800028528bea0d72ac284d6b0d019f54ff9621528d6c6c72a008ec6b0c017f54ff95a19101f008fc4740006e0060006e0404404d409100'
+        '4f8190003dc020024f819041ad038400d65f03c0f940000aeb02015f54000841bd405003bd4070011e2108621e2188611e2020481e224c24bd4010211e2120805400072b'
+        'bd405402bd4084011e2108421e20c045bd40142652a895e91e2701271e2720801e26a4a8540001ab5ea1b8645e21d8841e24386352824de972a740691e2701241e242060'
+        '529374c972a758891e2701241e24c46054000465bd407c031e20c06352a844091e2701241e242060540003a5bd408c031e20c0631e2701241e242060540003051e202028'
+        '540002c01e2140401e2020481e224c0052a885e81e2701021e2220005290000872a886c81e2701021e22a4025400a408bd40042052a886881e2701021e2208001e214022'
+        '1e2020281e214c411e211800bd005400d65f03c0f9400c09eb06015f54005e81bd405001bd4070021e2208211e20c022bd4010211e21204054005dabbd407c021e20c042'
+        '52a8440b1e2701631e23204054005ce5bd408c021e20c0421e2701631e23204054005c455280030b52a895ec1e27018352824dec72a7406c1e270184529374cc72a7588c'
+        '1e270185aa0003ec140000037100056b54005960f9400d8cb400592cf940018deb0201bf54ffff41bd405186bd4071821e2208c71e2288c21e2020e81e274c471e2120e0'
+        '54fffe4bbd405582bd4085901e3008421e20c050bd4014221e2320e01e22a60854fffd4b5ea1b8c75e21d8e71e2738c61e2420c01e25c4c054fffc84b4005729f940012b'
+        'eb02017f540056c1bd405123bd4071241e2408651e2488641e2020a81e254c841e212080540055cbbd405525bd4085261e2608a51e20c0a552a895eb1e2701661e262080'
+        '1e22a4a8540054ab5ea1b8645e21d8841e24386352824deb72a7406b1e2701641e242060529374cb72a7588b1e2701641e24c460540053245280030b52a895ec1e270183'
+        '52824dec72a7406c1e270184529374cc72a7588c1e270185aa0903ec1400026939416c0812000508bd407c016f00e4061e3c10051e2508877100051f1e2c10051e250885'
+        '1e251cc67100091f1e260ce61e2628261e2140c71e2020c81e264ce71e2728b01e2538e752a844081e2701111e3120e05290000872a883a81e2701071e27c60852a884a8'
+        '1e2701071e27a60254001d892d4608011e2208421f0108211e2a10021e2220205400914df9400c09b4009109528003081e2a100152a895ea1e27014252824dea72a7406a'
+        '1e270144529374ca72a7588a1e27014514000004aa0a03e97100050854000440f9400d2ab400040a2d461d261e2708e71f061cc61e2120c054008e6cf940012beb02017f'
+        '54fffe81bd405126bd4071271e2708d01e2788c71e2022081e304ce71e2320e054fffd8bbd405530bd4085311e310a101e20c210bd4014311e2220e01e31a60854fffc8b'
+        '5ea1b8c75e21d8e71e2738c61e2420c01e25c4c054fffbc414000459bd407c011e2140221e2020281e214c42bd408c031e2140641e2020681e234c8352a872c81e270104'
+        '1e242040540089a45293b8a872b023883942e00a3400346a5280326972a020094a0801481b097d083942e40a34000b6a4a0a01081b097d083942e80a34000aea4a0a0108'
+        '1b097d083942ec0a34000a6a4a0a01081b097d083942f00a340009ea4a0a01081b097d083942f40a3400096a4a0a01081b097d083942f80a340008ea4a0a01081b097d08'
+        '3942fc0a3400086a4a0a01081b097d083943000a340007ea4a0a01081b097d083943040a3400076a4a0a01081b097d083943080a340006ea4a0a01081b097d0839430c0a'
+        '3400066a4a0a01081b097d083943100a340005ea4a0a01081b097d083943140a3400056a4a0a01081b097d083943180a340004ea4a0a01081b097d0839431c0a3400046a'
+        '4a0a01081b097d083943200a340003ea4a0a01081b097d083943240a3400036a4a0a01081b097d083943280a340002ea4a0a01081b097d0839432c0a3400026a4a0a0108'
+        '1b097d083943300a340001ea4a0a01081b097d083943340a3400016a4a0a01081b097d083943380a340000ea4a0a01081b097d0839433c0a3400006a4a0a01081b097d08'
+        '528000295280d88a72a00aca6b0a011f540011ad528af54a72aab1ca6b0a011f54001e8d529d09ca72aefbea6b0a011f540022cd529d09ea72aefbea6b0a011f529d3c4a'
+        '72af1bea7a4a1104529d6eaa72af3bea140001121e20204854007a205ea1b8a15e21d8211e2138a152824de872a740681e2701031e232020529374c872a758881e270103'
+        '1e23c420540078a41e2028001e2140411e2020481e224c211e2118001e2028a014000045bd405400bd4084031e2308001e20c000bd40142352a895e81e2701061e262080'
+        '1e23a4085400042a1e2020485288000872a894281e2701001e201482540005c9140003ad3400076bbd407c011e20c02552a882c91e2701261e2620a054ffaf4b140000f9'
+        '1e2428001e2418001e2140a31e2020c81e25cc631e2328c31e200842bd007002fc4740020f809042fc0740021e2e10021e2038401e2138621f020400bd007c00d65f03c0'
+        '5288000872a894281e2701001e202080540071e81e202048540071a05ea1b8a05e21d8001e2038a052824de872a740681e2701031e232000529374c872a758881e270103'
+        '1e23c4005400702552a894081e2701001e2008201e2140411e2020481e224c211e2118001e2c10011e2128001e25c00052a750081e2701011e212800bd005000d65f03c0'
+        '7100013f520001091a9f05293707a849bd408c051e2140a61e2020a81e254cc552a870e91e2701261e2620a0540000ebbd407c061e20c0c752a869091e2701301e3020e0'
+        '54ff814a52a870e91e2701211e2120a054ffa605bd407c011e20c02552a8818917ffffb0529802aa72b866ca6b0a011f54000e4c5283e84a72b3886a6b0a011f54000fcc'
+        '529769ca72b0032a6b0a011f529716ca72b2df4a140000891e2010011f0110001e2418001e200841bd007001fc4740010f809020fc074000d65f03c05286e04b72b3788b'
+        '6b0b015f529feb6b72acf98b7a4b11441a8813e8360002c8bd407c051e20c0a552a844081e2701061e2620a0540002055298000872a893c81e2701051e25208052880008'
+        '72a894281e2701051e25a482540000e81e220820bd007000fc4740000f819000fc074000d65f03c05284f96872a8b5486b08015f540001cc5293342872b721a86b08015f'
+        '54000520529dd22872bc55a86b08015f540004a0528f8aa872a144286b08015f54000420140003135284f98872a8b5486b08015f54001580528ac30872aa91c86b08015f'
+        '54000300528cf2e872ab51e86b08015f540060e11e202048540060a05288000872a897481e2701011e2120805298000872a897881e2701011e21a48254005f881e202800'
+        '1e2140411e2020481e224c211e2118001e202860bd005000d65f03c0bd407c011e20c02252a87f481e2701031e23204054005dcb14000041529ea18a72a2b0ca6b0a011f'
+        '5400022c5280d8aa72a00aca6b0a011f529b93aa72a0c94a140000225297032a72bc2c6a6b0a011f5400026c529802ca72b866ca6b0a011f5294654a72ba16ea14000018'
+        '529ea1aa72a2b0ca6b0a011f528a714a72a8096a140000125283e86a72b3886a6b0a011f529b354a72b4788a1400000c5297034a72bc2c6a6b0a011f529fab6a72bd768a'
+        '14000006528af56a72aab1ca6b0a011f529cd78a72aedbea7a4a1104540003417100013f1a9f17ea52a862cb1e2701641e24206052a8790b1e2701631e23a4481a9fb7eb'
+        '529504ec72bd0f4c6b0c011f5294d28c72bcef4c7a4c11041a9f17e86a0a017f1a891108340055a81e2140021e2020281e22cc001e202820bd007c00d65f03c052a87549'
+        '1e2701241e24204052a870491e2701241e24a4685400014a52a87f491e2701241e24204052a866891e2701241e24a4685400006a5280000917ffffd852800029529f81ea'
+        '72a674aa6b0a011f5400020d5285c4ea72aaef4a6b0a011f540003cd5285c50a72aaef4a6b0a011f54fff9605282510a72ae47aa6b0a011f54fff8e0528add2a72affcaa'
+        '1400001952811b8a72bcc94a6b0a011f5400010c528fbe0a72b5042a6b0a011f54fff780528ff06a72b5242a1400000e52811baa72bcc94a6b0a011f54fff6a05291e34a'
+        '72a08eaa14000007529f820a72a674aa6b0a011f54fff5c0529e56aa72aac18a6b0a011f54fff5405281584972b113e96b09011f1a9f17e917ffffa5eb06013f54004c41'
+        '1e20204854004c005288000872a897481e2701011e21208054004b6b5ea1b8615e21d8211e21386152824de872a740681e2701041e242020540000cd529374c872a75888'
+        '1e2701041e242020540049c41e2028001e2140411e2020481e224c211e2118001e20286017fffece7100056b54000380f9400d8cb400034cf940018deb0201bf54ffff41'
+        'bd405186bd4071871e2708d01e2788c71e2022081e304ce71e2120e054fffe4bbd405590bd4085911e310a101e20c2101e2320e01e22a60854fffd6b5ea1b8c75e21d8e7'
+        '1e2738c61e2420c01e25c4c054fffca41400000bbd405401bd4084021e2208231e2288241e2020681e234c8352a880eb1e2701641e242060540016eabd405402bd408401'
+        '1e2108461e2188421e2020c81e264c42eb06015ff940140b9100800cfa431144fa4c1160fa440144fa421144fa4511441a9f17ed1e2020281a9f15ad3600064dbd405004'
+        'bd4070031e2308871e2388841e2020e81e274c90bd4010251e2522005400024bbd407c041e20c08452a8440e1e2701d11e31208054000185bd408c041e20c0911e2701d2'
+        '1e32222052a880ee1e2701d11e3144485400008bbd4018311e31204054000b0937003d8d1e252200540037a5bd408c041e20c0911e2690121e32222052a882ca1e270151'
+        '1e3144485290000a72a886ca1e2701511e31a4425400362834002008528d8a6a72ac8d2ab940b80b6b0a017f540012c152800a68140001a92957200f12005d0e528d2a88'
+        '72ad8e886b0801ff540000a152884ca872a008e86b0801df54000340528bea0872ada9286b0801ff540000a1528cec2872a00ca86b0801df54000240528bea0872ac29a8'
+        '6b0801ff540000a1528dcd2872a00ac86b0801df5400014012001de8528bea1072ac28506b1001ff54fff621528d6c6f72a008ef6b0f01df54fff5a1bd4004202d4e0c02'
+        '1e220800bd007000bd4004201e230800bd007400bd4004202d4f0c021e220800bd007800bd4004201e230800bd007c00bd400420bd4080021e220800bd008000bd400420'
+        '1e210800bd008400bd4004202d5108011e210800bd008800bd4004201e220800bd008c00d65f03c0eb05015f54003360eb02015f54003320eb04015f540032e0eb03015f'
+        '540032a0eb0c017f540032615280030852a895e91e27012352824de972a740691e270126529374c972a758891e270127aa0003e9140000037100050854001be0f9400d29'
+        'b4001ba9f940012aeb02015f54ffff41bd405130bd4071311e310a121e318a111e2022481e324e311e25222054fffe4bbd405532bd4085331e330a521e20c252bd401433'
+        '1e2322201e33a64854fffd4b5ea1ba115e21da311e313a101e2622001e27c60054fffc841400016abd4014241e2010051f0510041e2020481e24146054002c855ea1b823'
+        '5e21d8631e23382352824de872a740681e2701041e242060529374c872a758881e2701041e24c46054002b041e2028001e2140431e2020481e224c621e2218001e202820'
+        '1e2c10011e2128001e25c00052a750081e2701011e212800bd005400d65f03c012001d6872181d7f54000c60b84b900b6b0a017f5400220072181d7f54000bc0b84ba00b'
+        '6b0a017f5400216072181d7f54000b20b84bb00b6b0a017f540020c072181d7f54000a80b940bc0b6b0a017f5400202072181d7f540009e0b84bd00b6b0a017f54001f80'
+        '72181d7f54000940b84be00b6b0a017f54001ee072181d7f540008a0b84bf00b6b0a017f54001e4072181d7f54000800b940c00b6b0a017f54001da072181d7f54000760'
+        'b84c100b6b0a017f54001d0072181d7f540006c0b84c200b6b0a017f54001c6072181d7f54000620b84c300b6b0a017f54001bc072181d7f54000580b940c40b6b0a017f'
+        '54001b2072181d7f540004e0b84c500b6b0a017f54001a8072181d7f54000440b84c600b6b0a017f540019e072181d7f540003a0b84c700b6b0a017f5400194072181d7f'
+        '54000300b940c80b6b0a017f540018a072181d7f54000260b84c900b6b0a017f5400180072181d7f540001c0b84ca00b6b0a017f5400176072181d7f54000120b84cb00b'
+        '6b0a017f540016c072181d7f54000080b940cc0b6b0a017f540016205280030a52a895eb1e27017152824deb72a7406b1e270172529374cb72a7588b1e270173aa0003eb'
+        '140000037100054a540003a0f9400d6bb400036bf940016ceb02019f54ffff41bd405174bd4071751e350a961e358a951e2022c81e364eb51e2522a054fffe4bbd405576'
+        'bd4085771e370ad61e20c2d6bd4014371e3122a01e37a6c854fffd4b5ea1ba955e21dab51e353a941e3222801e33c68054fffc8414000088bd407c111e2142321e202228'
+        '1e314e521e2c10131e330a131e322a725290000a72a883aa1e2701531e33224054000f0b34004808528848ca72ac298ab940b80b6b0a017f540001a1528008c814000070'
+        '52a886881e2701031e232040540000a51e2010031f0308001e221800140002b3bd400420140002b112001d6872181d7f54004580b84b900b6b0a017f54000c0072181d7f'
+        '540044e0b84ba00b6b0a017f54000b6072181d7f54004440b84bb00b6b0a017f54000ac072181d7f540043a0b940bc0b6b0a017f54000a2072181d7f54004300b84bd00b'
+        '6b0a017f5400098072181d7f54004260b84be00b6b0a017f540008e072181d7f540041c0b84bf00b6b0a017f5400084072181d7f54004120b940c00b6b0a017f540007a0'
+        '72181d7f54004080b84c100b6b0a017f5400070072181d7f54003fe0b84c200b6b0a017f5400066072181d7f54003f40b84c300b6b0a017f540005c072181d7f54003ea0'
+        'b940c40b6b0a017f5400052072181d7f54003e00b84c500b6b0a017f5400048072181d7f54003d60b84c600b6b0a017f540003e072181d7f54003cc0b84c700b6b0a017f'
+        '5400034072181d7f54003c20b940c80b6b0a017f540002a072181d7f54003b80b84c900b6b0a017f5400020072181d7f54003ae0b84ca00b6b0a017f5400016072181d7f'
+        '54003a40b84cb00b6b0a017f540000c072181d7f540039a0b940cc0b6b0a017f5400394152a885ea1e2701521e3220405400372a1e2522005400058bbd407c031e20c063'
+        '52a8440a1e2701441e2420601e2701431e23444452a880ea1e2701431e23c4405400042539416c0a53020d4abd408c036f00e4101e2c10041e2408447100055f1e3c1011'
+        '1e3108511e311e107100095f1e300c901e3028701e2142111e2022081e304e311e31289152a872ca1e2701521e32222052a8774a1e2701521e32a622540001281e20c071'
+        'bd4008321e32222054002aa452a8590a1e2701511e31204054002a2c2d4608011e2208421f0108221e2a10011e212040fa40c92454000041d65f03c01e20c0e21e20c0c3'
+        '52a8590a1e2701441e2420601e2594481a9fb7ea5280030b52a895ec1e270182529374cc72a7588c1e27018352824dec72a7406c1e27018414000004aa0c03e97100056b'
+        '54000480f9400d2cb400044c2d461d261e2708e71f061cc61e2120c054fffcacf940012deb0201bf54fffe81bd405126bd4071271e2708d01e2788c71e2022081e304ce7'
+        '1e2520e054fffd8bbd405530bd4085311e310a101e20c210bd4014311e2220e01e31a60854fffc8b5ea1b8c75e21d8e71e2738c61e2320c01e2444c41a9fd7e92a0a0129'
+        '3707fb8917ffffc9bd408c011e2140221e2020281e214c42bd4008231e2320405400aaaabd400c231e2320407a40a904540010613942e00834fff788bd407c0252803269'
+        '72a020095293b8aa72b0238a4a0a01081b097d083942e40a34000b6a4a0a01081b097d083942e80a34000aea4a0a01081b097d083942ec0a34000a6a4a0a01081b097d08'
+        '3942f00a340009ea4a0a01081b097d083942f40a3400096a4a0a01081b097d083942f80a340008ea4a0a01081b097d083942fc0a3400086a4a0a01081b097d083943000a'
+        '340007ea4a0a01081b097d083943040a3400076a4a0a01081b097d083943080a340006ea4a0a01081b097d0839430c0a3400066a4a0a01081b097d083943100a340005ea'
+        '4a0a01081b097d083943140a3400056a4a0a01081b097d083943180a340004ea4a0a01081b097d0839431c0a3400046a4a0a01081b097d083943200a340003ea4a0a0108'
+        '1b097d083943240a3400036a4a0a01081b097d083943280a340002ea4a0a01081b097d0839432c0a3400026a4a0a01081b097d083943300a340001ea4a0a01081b097d08'
+        '3943340a3400016a4a0a01081b097d083943380a340000ea4a0a01081b097d0839433c0a3400006a4a0a01081b097d085280d88972a00ac96b09011f5400164c5280dda9'
+        '72b811a96b09011f54002eec5293fe4972b558c96b09011f5400380c529781a972b2b2c96b09011f5400436c529948a972b156e96b09011f540058ac5298e40972b116e9'
+        '6b09011f540086a052897d2972b139c96b09011f54004360140004d55280326972a020095293b8aa72b0238a4a0a01081b097d083942e40a34000b6a4a0a01081b097d08'
+        '3942e80a34000aea4a0a01081b097d083942ec0a34000a6a4a0a01081b097d083942f00a340009ea4a0a01081b097d083942f40a3400096a4a0a01081b097d083942f80a'
+        '340008ea4a0a01081b097d083942fc0a3400086a4a0a01081b097d083943000a340007ea4a0a01081b097d083943040a3400076a4a0a01081b097d083943080a340006ea'
+        '4a0a01081b097d0839430c0a3400066a4a0a01081b097d083943100a340005ea4a0a01081b097d083943140a3400056a4a0a01081b097d083943180a340004ea4a0a0108'
+        '1b097d0839431c0a3400046a4a0a01081b097d083943200a340003ea4a0a01081b097d083943240a3400036a4a0a01081b097d083943280a340002ea4a0a01081b097d08'
+        '39432c0a3400026a4a0a01081b097d083943300a340001ea4a0a01081b097d083943340a3400016a4a0a01081b097d083943380a340000ea4a0a01081b097d0839433c0a'
+        '3400006a4a0a01081b097d08529fab4972bd76896b09011f5400020d528af54972aab1c96b09011f54000b0c529f81e972a674a96b09011f5400262c529fab6972bd7689'
+        '6b09011f54008ba05280d8a972a00ac914000137529802a972b866c96b09011f54001bcd5294d26972bcef496b09011f5400236c529802c972b866c96b09011f540089c0'
+        '5297034972bc2c69140001281e2228001e2218001e2140821e2022081e24cc421e222a02bd4080041e240804bd0080041e210801bd008401bd4088011e210801bd008801'
+        '1e2e10011e2038201e2338411f010c00bd008c00d65f03c05286666972a762496b09011f54001cec5288320972a322a96b09011f5400242c528fee6972a1daa96b09011f'
+        '540032ac52887e2972a10ae96b09011f5400456c5280d8a972a00ac96b09011f540070c05291e34972a08ea96b09011f540084a152b870081e2701031e2328231e20c063'
+        '1e2110041e24206054ffd0a55298000872b880281e2701031e23204054ffd00d5288000872b880081400031a528000091400000d529d09c972aefbe96b09011f54001c2c'
+        '528af56972aab1c96b09011f540080c0529cd78972aedbe9140000e05280002952a8868a1e2701451e252040540000a51e2010051f0508001e22180014000002bd400420'
+        '37000d6934000ee8528d892872aead88b940b8096b08013f54000ca072181d3f54000e00b84b90096b08013f54000c0072181d3f54000d60b84ba0096b08013f54000b60'
+        '72181d3f54000cc0b84bb0096b08013f54000ac072181d3f54000c20b940bc096b08013f54000a2072181d3f54000b80b84bd0096b08013f5400098072181d3f54000ae0'
+        'b84be0096b08013f540008e072181d3f54000a40b84bf0096b08013f5400084072181d3f540009a0b940c0096b08013f540007a072181d3f54000900b84c10096b08013f'
+        '5400070072181d3f54000860b84c20096b08013f5400066072181d3f540007c0b84c30096b08013f540005c072181d3f54000720b940c4096b08013f5400052072181d3f'
+        '54000680b84c50096b08013f5400048072181d3f540005e0b84c60096b08013f540003e072181d3f54000540b84c70096b08013f5400034072181d3f540004a0b940c809'
+        '6b08013f540002a072181d3f54000400b84c90096b08013f5400020072181d3f54000360b84ca0096b08013f5400016072181d3f540002c0b84cb0096b08013f540000c0'
+        '72181d3f54000220b940cc096b08013f540001c1fc4740026e0260026e0404626e1c062291022008bd4080036e0c04234d4081034f8090416e1c04834f809060ad038001'
+        'd65f03c091022008bd4080026e0c04224d4081026e1c04824f8090403d802000d65f03c0529716c972b2df496b09011f54006ea05283e86972b388696b09011f54006e20'
+        '5280ddc972b811a91400004b5282970972baeb096b09011f54000f6c5281ffe972ba8b096b09011f54001d6c528b546972b898e96b09011f54002e0c5280ddc972b811a9'
+        '6b09011f540058605281102972b831a96b09011f54006c0152a870481e2701031e2328231e20c0631e2110041e24206054ffb80552a878a81e2701031e23204054ffb78d'
+        '52a8790814000257529d344972aa47696b09011f54000eec5291624972a821496b09011f54001c6c5286fd8972a7c2496b09011f54002c8c5286668972a762496b09011f'
+        '54005220528d194972a7c2296b09011f54002c801400033e5294d28972bcef496b09011f54006680529504e972bd0f491400000e529f820972a674a96b09011f540065a0'
+        '52910ec972a7428914000007529d09e972aefbe96b09011f540064c0529d6ea972af3be96b09011f5400644017fffdd1529e914972b63e096b09011f5400190c52941fe9'
+        '72b5f3096b09011f54002a6c5293fe6972b558c96b09011f540053205285450972b596a96b09011f540062e152a870481400024d529e9e4972a5bbc96b09011f54001a0c'
+        '5289148972a4d0c96b09011f5400294c5288322972a322a96b09011f54005280529c4e4972a3cf696b09011f540060a152a86fc81e2701031e2328231e20c0631e211004'
+        '1e24206054ffaca55290000872a873481e2701031e23204054ffac0d5290000872a873a8140001fa52866f4972bd93496b09011f540017ec5283f3c972bc10696b09011f'
+        '5400282c5282972972baeb096b09011f540050005282fbe972bb2b096b09011f54005cc152a86fe81e2701031e2328231e20c0631e2110041e24206054ffa8c552a84c88'
+        '1e2701031e23204054ffa84d52a84f88140001dd52934e0972ab87e96b09011f540015ec5284c32972aa68c96b09011f5400276c529d346972aa47696b09011f54003a60'
+        '528490e972aa48c96b09011f54004000140002c85294dae972b516696b09011f5400288c529781c972b2b2c96b09011f54003ca05282a98972b4cb696b09011f54005781'
+        '52b86e081e2701031e2328231e20c0641e2110031e232080540001655290000872a87b081e2701041e242040540000cd5290000872a87b681e2701041e242040540054a4'
+        '52b86f481e2701041e2428241e20c0841e23208054ffa1855290000872a879e81e2701031e23204054ffa0ed5290000872a87a48140001a15290532972a21aa96b09011f'
+        '5400260c528fee8972a1daa96b09011f540045a0529020e972a1faa96b09011f5400522152a86d681e2701031e2328231e20c0631e2110041e24206054ff9e2552900008'
+        '72a871881e2701031e23204054ff9d8d5290000872a871e814000186528264a972bacb096b09011f5400258c5282000972ba8b096b09011f540043e05282326972baab09'
+        '6b09011f54004ec152a86fe81e2701031e2328231e20c0631e2110041e24206054ff9ac552b84f881e2701031e23204054ff9a4d52b84c881400016d5298f52972a92869'
+        '6b09011f5400254c5291626972a821496b09011f54003460529a644972a852a96b09011f540017001400025c5282c6e972b737c96b09011f540028ec529e916972b63e09'
+        '6b09011f540040805293342972b721a96b09011f54004a0152a86f681e2701031e2328231e20c0631e2110041e24206054ff960552a880881e2701031e23204054ff958d'
+        '5290000872a880a81400014652883b2972a699c96b09011f540028cc529e9e6972a5bbc96b09011f54002f80529f820972a674a96b09011f540046c11e3610031400016d'
+        '529eb74972bdd2696b09011f5400298c52866f6972bd93496b09011f54002780529e850972bdb2696b09011f54002be014000227529bbf2972ad3b496b09011f54002a4c'
+        '52934e2972ab87e96b09011f540024a0528680e972ac22096b09011f540022401400021a529948c972b156e96b09011f54003a4052997b2972b176e96b09011f54004241'
+        '52b86e281e2701031e2328231e20c0631e2110041e24206054ff8e455288000872a882081e2701031e23204054ff8dad5298000872a882281400010752887e4972a10ae9'
+        '6b09011f54002480528f8aa972a144296b09011f54003f6152a86f681400006c528b548972b898e96b09011f5400234052956d4972b922296b09011f54003e2152a86f68'
+        '1e2701031e2328231e20c0631e2110041e24206054ff8a2552b849881e2701031e23204054ff89ad52b84688140000e85286fda972a7c2496b09011f540025c0528d4ba9'
+        '72a7e2296b09011f54003b8152a86d681e2701031e2328231e20c0631e2110041e24206054ff87855290000872b871881e2701031e23204054ff86ed5290000872b87128'
+        '140000d15294200972b5f3096b09011f540021605294526972b613096b09011f54001780140001c4528914a972a4d0c96b09011f54001ca05282a86972a506496b09011f'
+        '540037816f00e4031e2328231e2140641e2020281e234c831e2110041e2420605290000872a87b481e2701031e2344445290000872a87ba8140001a55283f3e972bc1069'
+        '6b09011f54002e60529d644972bcbca96b09011f540034c152a86f481e2701031e2328231e20c0631e2110041e24206054ff80c55290000872a87dc81e2701031e232040'
+        '54ff802d5290000872a87e281400009b5284c34972aa68c96b09011f54001700528ac30972aa91c96b09011f540031e152a86b081e2701031e2328231e20c0631e211004'
+        '1e24206054ff7de552b883281e2701031e23204054ff7d6d5290000872b882e8140000855294db0972b516696b09011f540014405293cc0972b538c96b09011f54002f21'
+        '52a86d681e2701031e2328231e20c0631e2110041e24206054ff7b255290000872a871281e2701031e23204054ff7a8d5290000872a871881400006e5290534972a21aa9'
+        '6b09011f54002740529085a972a23aa96b09011f54002c4152a86d681e2701031e2328231e20c0631e2110041e24206054ff78455290000872b871e81e2701031e232040'
+        '54ff77ad5290000872b8718814000057528264c972bacb096b09011f54002600528bfa0972bade296b09011f5400296152a86a881e2701031e2328231e20c0631e211004'
+        '1e24206054ff75655290000872a87aa81e2701031e23204054ff74cd5290000872a87b08140000405298f54972a928696b09011f5400246052845e8972aa28c96b09011f'
+        '5400268152a870481e2701031e2328231e20c0651e20c0431e2110041e2420a0540000651e2420605400248452a865c81e2701051e2528251e20c0a51e2420a054000125'
+        '52b864081e2701041e242040540000ad52b863481e2701041e242040540022c452b86f281e2701021e2228221e20c0441e2110021e22208054ff6f851e222060540021a4'
+        '17fffb795282c70972b737c96b09011f540002805282c04972b757a96b09011f5400214152b86f681e2701031e2328231e20c0631e2110041e24206054ff6d4552900008'
+        '72b880a81e2701031e23204054ff6cad52b880881e2701031400003a1e3610031400002052883b4972a699c96b09011f540003405284cd0972a6c7e96b09011f54001e21'
+        '6f00e4031e2328231e2140641e2020281e234c831e2110041e24206052b850c81e2701031e23444452b84e88140000dc529eb76972bdd2696b09011f540000c0529ee9c9'
+        '72bdf2696b09011f54000280140000dc52a86d681e2701031e2328231e20c0631e20c0421e2110041e2420601e24444054ff6745140000cc529bbf4972ad3b496b09011f'
+        '54000200529abc8972ae76e96b09011f5400194152a86d681e2701031e2328231e20c0641e2110031e23208054ff65451e20c0421e2320405400174417fffb2652b86f68'
+        '1e2701031e2328231e20c0631e2110041e2420605290000872b880a81e2701031e23444452b88088140000aa52b86cc81e2701031e2328231e20c0631e2110041e242060'
+        '5290000872a87ce81e2701031e2344445290000872a87d481400009d52b86ac81400006152b86b8817ffffc852a871081e2701031e2328231e20c0641e2110031e232080'
+        '52b870a81e2701041e24444452b870481e2701041e24c440540011e452a86d881e2701041e2428241e20c0841e232080540001655290000872b870681e2701031e232040'
+        '540000cd5290000872b870081e2701031e23204054000fe452a86b8817ffffbb52a86d681e2701031e2328231e20c0631e2110041e2420605290000872a871281e270103'
+        '1e2344445290000872a871881400006d52a86f681e2701031e2328231e20c0631e2110041e24206052a867c81e2701031e23444452a868881400006252a86fe817ffff8f'
+        '52a86d681e2701031e2328231e20c0631e2110041e2420605290000872b871e81e2701031e2344445290000872b871881400005352a86fe81e2701031e2328231e20c063'
+        '1e2110041e24206052b840881e2701031e2344441e3770031400004952a86f681e2701031e2328231e20c0631e2110041e24206052a880881e2701031e23444452900008'
+        '72a880a81400003c52b870c81e2701031e2328231e20c0631e2110041e2420605288000872a882081e2701031e2344445298000872a882281400002f52a86f681e270103'
+        '1e2328231e20c0631e2110041e24206052b868881e2701031e23444452b867c81400002452a86d681e2701031e2328231e20c0631e2110041e2420605290000872a87188'
+        '1e2701031e2344445290000872a871e81400001752a86fe81e2701031e2328231e20c0631e2110041e2420601e2770031e23444452a840881400000d52b86ba81e270103'
+        '1e2328231e20c0631e2110041e2420605290000872a879081e2701031e2344445290000872a879681e2701031e23c44054ff4dc51e2140021e2020281e22cc001e202820'
+        'bd008c00d65f03c0528c226972bef4496b09011f540002cd528b8d0972a830096b09011f5400072d529aeec972ae96e96b09011f54000f6d529b812972afc2496b09011f'
+        '5400126c529aeee972ae96e96b09011f54ff9ae05290dfa972af54a96b09011f54ff9a6017fffa4f529336c972b714896b09011f5400024c529022a972b544296b09011f'
+        '5400062c5293042972b00d496b09011f54ffe260528fbe0972b504296b09011f54ffe1e0528ff06972b524296b09011f54ffe16017fffa3a529237a972b7eb896b09011f'
+        '5400076c529336e972b714896b09011f540010605289460972b714e96b09011f54000e40528299a972b749696b09011f54ff454152a86ca817fffef95294866972a1acc9'
+        '6b09011f540006cc528c228972bef4496b09011f54000980529fc50972a03c296b09011f54ffdd80529776e972a069e96b09011f54ffd50017fffa17529022c972b54429'
+        '6b09011f540001205290878972b584296b09011f540000a05290b9e972b5a4296b09011f54ff416152a86b881e2701031e2328231e20c0631e2110041e24206054ff4085'
+        '5290000872b87ba81e2701031e23204054ff3fed5290000872b87b4817fffe99529237c972b7eb896b09011f540004805291656972ba9e296b09011f54ff8ee0529c6ca9'
+        '72be1c296b09011f54ffd80017fff9ef5294868972a1acc96b09011f540002e05291c60972a42fa96b09011f54000560528a2c8972a750096b09011f54ff8cc017fff9e2'
+        '528b8d2972a830096b09011f54ff8c205284f98972a8b5496b09011f54ffcd405297402972a9d2296b09011f54ff8b2017fff9d552a86b881e2701031e2328231e20c063'
+        '1e2110041e24206054ff39c55288000872b882a81e2701031e23204054ff392d5298000872b8826817fffe63529b814972afc2496b09011f540000c05292d1c972afed49'
+        '6b09011f54ffd1c017fff9bd52a865c81e2701031e2328231e20c0631e2110041e24206054ff36c552b86f681e2701031e23204054ff364d52b86ea817fffe4d52b86ea8'
+        '17fffe7fbd4020211e202028540017c0bd4024205280030852a895e91e27012352824de972a740691e270124529374c972a758891e270125aa0003e91400000371000508'
+        '54001400f9400d29b40013c9f940012aeb02015f54ffff41bd405126bd4071221e2208c71e2288c21e2020e81e274c47bd4010221e2220e054fffe2bbd405530bd408531'
+        '1e310a101e20c210bd4014311e2320e01e31a60854fffd2b5ea1b8c75e21d8e71e2738c61e2420c01e25c4c054fffc643942e008340012a85280326972a020095293b8aa'
+        '72b0238a4a0a01081b097d083942e40a34000b6a4a0a01081b097d083942e80a34000aea4a0a01081b097d083942ec0a34000a6a4a0a01081b097d083942f00a340009ea'
+        '4a0a01081b097d083942f40a3400096a4a0a01081b097d083942f80a340008ea4a0a01081b097d083942fc0a3400086a4a0a01081b097d083943000a340007ea4a0a0108'
+        '1b097d083943040a3400076a4a0a01081b097d083943080a340006ea4a0a01081b097d0839430c0a3400066a4a0a01081b097d083943100a340005ea4a0a01081b097d08'
+        '3943140a3400056a4a0a01081b097d083943180a340004ea4a0a01081b097d0839431c0a3400046a4a0a01081b097d083943200a340003ea4a0a01081b097d083943240a'
+        '3400036a4a0a01081b097d083943280a340002ea4a0a01081b097d0839432c0a3400026a4a0a01081b097d083943300a340001ea4a0a01081b097d083943340a3400016a'
+        '4a0a01081b097d083943380a340000ea4a0a01081b097d0839433c0a3400006a4a0a01081b097d085280b6c972bc89496b09011f54000e4d5280b6e972bc89496b09011f'
+        '54000ec05280e94972bca9496b09011f54000e4052811ba972bcc9496b09011f54000461bd4050005288000872a897481e2701021e222000540003ab5298000872a89788'
+        '1e2701021e222000540003081e2010021f020020bd005000d65f03c0bd405001bd4010221e3e10031f000c431e2220201e23a420540001a5bd4030021e20c04252a84408'
+        '1e2701031e232040540000e51e210800bd005000d65f03c0bd4000201e20200854000041d65f03c0bd405001bd4010201e20202054ffff84bd400421bd405402bd401423'
+        '1e3e10041f0110641e2320401e24544054fffe8abd4030041e20c08452a844081e2701051e25208054fffdcabd4034041e20c0841e2701051e25208054fffd2a52800308'
+        '52a895e91e27012452824de972a740691e270125529374c972a758891e270126aa0003e9140000037100050854000380f9400d29b4000349f940012aeb02015f54ffff41'
+        'bd405127bd4071301e3008f11e3088f01e2022281e314e101e20220054fffe4bbd405531bd4085321e320a311e20c2311e2422001e23a62854fffd6b5ea1b8f05e21da10'
+        '1e3038e71e2520e01e26c4e054fffca417ffffc11e220820bd005400d65f03c05280522972bc49496b09011f540000a05280848972bc69496b09011f54fff6c1bd405001'
+        '1e22202054fff66b1e3e10031f000c421e22202054fff52417ffffae'
+    )
+    DUO_SIZE = 0x3c94   # duo_size's offset in ANCHOR_WORDS
+    anchor_code = here(); hx = ''.join(ANCHOR_WORDS)
+    for i in range(0, len(hx), 8):
+        emit(int(hx[i:i + 8], 16))
+    def vt(r, off): emit(ADRP(r, here(), off)); emit(ADDI(r, r, off & 0xfff))   # x<r> = main + off (a vtable)
+    # x0-x17 and the caller-saved vector registers are free at main+0x27ae0 (the flags are loaded next; x19 = the pane, x20 / x21 the arguments; x30 saved at entry)
+    fs_site(0x27ae0, '68624139')
+    start = here(); emit(0xaa1303e0); emit(ADRP(1, here(), FS_STATE_OFF)); emit(0x91020021)   # mov x0,x19; x1 = state + 0x80
+    vt(2, 0x1d0e788); vt(3, 0x1d0d7a8); vt(4, 0x1d0cec8); vt(5, 0x1d0de38); vt(6, 0x1d0ea58)   # the cut-out pane's, the capture panes', the bounding pane's and the window's vtables
+    emit(B(here(), anchor_code) | 0x80000000); emit(0x39416268); emit(B(here(), 0x27ae4))   # bl duo_calc; ldrb w8,[x19,#0x58]; back
+    fs_put(0x27ae0, [B(0x27ae0, start)], 'Pane::Calculate: a HUD widget at the edge moved to the taller screen\'s edge with its children, full-screen backgrounds stretched (duo_anchor.c)')
+    # The two capture panes size their texture as their size x the framebuffer / the layout's own size (main+0xf5a0dc), and a capture of the screen behind it copies
+    # the rect centred at half the layout's height (main+0xf5a4b8): both read the layout file's 1280x720, so on the taller screen a 720-unit capture copied its middle
+    # band into a texture of the whole screen's rows, and one made as tall as the screen copied a rect 88 units too high (Mac, a Master Mode save: the inventory's title
+    # bar brighter on the right, its bottom bar black, the weapon wheel's screenshot over the live HUD). Both take the screen's layout height (state +0x50) instead of a
+    # shorter one while the screen ratio is on (+0x58). x16 is free at both; s16 / s17 and s20 / s21 are unused there. The other capture class's copy of the same code
+    # (main+0xf66118 the texture, main+0xf66334 the copied rect; x16, s20 and s21 unused in it) is the dialog box's blurred backing: with 720 its rect stood 88 below
+    # the box, so the copy's lower quarter read past the screen's bottom edge, black through the clamp-to-border sampler (an iPhone Duo: a dark band across an NPC's
+    # dialog box from the 720 space's bottom edge down; on the Mac the copy's centre moved from v 0.9587 to 0.8605, the box's own, and the band went)
+    # On a wider screen the same holds for the width (state +0x6c, the float layout width; 0 on a taller screen, so nothing changes there): the four words after each
+    # height part take the layout width instead of the file's narrower 1280 (ldr s',[x16,#0x6c]; fcmp width,s'; b.ge back; fmov width,s'), and the second class's
+    # texture width, loaded on its own (main+0xf660fc), has its own site. With the file's 1280 a capture of the screen behind a menu copied a rect centred 216 units
+    # left of the wider screen's centre (Mac, 2.37: the inventory's blurred background ended at the 16:9 middle's edges and its side panel showed a strip of the scene)
+    for site, orig, words in ((0xf5a0dc, '2211452d', (0xbd405a10, 0x1e202208, 0x540000a0, 0xbd405211, 0x1e312080, 0x5400004a, 0x1e204224,     # s4 = the height
+                                                      0xbd406e11, 0x1e312040, 0x5400004a, 0x1e204222)),                                    # s2 = the width
+                              (0xf5a4b8, '6006452d', (0xbd405a14, 0x1e202288, 0x540000a0, 0xbd405215, 0x1e352020, 0x5400004a, 0x1e2042a1,     # s1 = the height
+                                                      0xbd406e15, 0x1e352000, 0x5400004a, 0x1e2042a0)),                                    # s0 = the width
+                              (0xf66118, '812f40bd', (0xbd405a14, 0x1e202288, 0x540000a0, 0xbd405215, 0x1e352020, 0x5400004a, 0x1e2042a1)),    # s1 = the height
+                              (0xf660fc, '812b40bd', (0xbd406e14, 0x1e342020, 0x5400004a, 0x1e204281)),                                    # s1 = the width
+                              (0xf66334, '8007452d', (0xbd405a14, 0x1e202288, 0x540000a0, 0xbd405215, 0x1e352020, 0x5400004a, 0x1e2042a1,     # s1 = the height
+                                                      0xbd406e15, 0x1e352000, 0x5400004a, 0x1e2042a0))):                                   # s0 = the width
+        fs_site(site, orig)
+        start = here()
+        emit(struct.unpack('<I', bytes.fromhex(orig))[0]); emit(ADRP(16, here(), FS_STATE_OFF))
+        for w in words:   # ldr s,[x16,#0x58]; fcmp s,#0.0; b.eq back; ldr s',[x16,#0x50]; fcmp height,s'; b.ge back; fmov height,s'
+            emit(w)
+        emit(B(here(), site + 4))
+        fs_put(site, [B(site, start)], 'capture: the screen\'s layout height instead of the layout file\'s 720 (texture size, copied rect)')
+    # the capture panes' Calculate, at entry (x0 = the pane, x1-x3 the arguments, kept on the stack around the call)
+    for site, orig, cls in ((0xf60cc0, '08604139', 0), (0xf59b2c, '086c4339', 1)):
+        fs_site(site, orig)
+        start = here()
+        for w in (0xa9bd7bfd, 0xa90107e0, 0xa9020fe2, 0x52800003 | cls << 5):   # stp x29,x30,[sp,#-0x30]!; stp x0,x1,[sp,#0x10]; stp x2,x3,[sp,#0x20]; mov w3,#cls
+            emit(w)
+        emit(ADRP(1, here(), FS_STATE_OFF)); emit(0x91020021); vt(2, 0x1d0e788); emit(B(here(), anchor_code + DUO_SIZE) | 0x80000000)   # bl duo_size
+        for w in (0xa9420fe2, 0xa94107e0, 0xa8c37bfd, struct.unpack('<I', bytes.fromhex(orig))[0]):   # ldp x2,x3; ldp x0,x1; ldp x29,x30,[sp],#0x30; the original instruction
+            emit(w)
+        emit(B(here(), site + 4))
+        fs_put(site, [B(site, start)], 'capture pane Calculate: a full-screen capture made as tall as the screen (duo_anchor.c)')
+    # The map's footprint trail is drawn into a 2400x1140 target through an orthographic projection of the HUD's frame (main+0x127a2c8 copies the frame's rect to the
+    # trail's viewport, +0xb0, and sets the projection, +0xd0, from it), and that target is shown on a 1280x720 pane over the terrain. The frame is the taller screen's
+    # 1280x896 now, so the trail came out 720 / 896 = 0.8 times as tall as the terrain under it, more off the further from the middle and shifting as the map zoomed
+    # (Mac, a Master Mode save: the viewport and projection held 448 / -448 against 360 / -360 at 16:9). The half-height is kept at the pane's 360 at most: s1 = half the
+    # height, w9 and s6 are unused there (nothing changes at 16:9)
+    fs_site(0x127a2f8, '2108221e')
+    start = here()
+    for w in (0x1e220821, 0x52a87689, 0x1e270126, 0x1e265821):   # fmul s1,s1,s2 (the original); mov w9,#0x43b40000 (360.0); fmov s6,w9; fmin s1,s1,s6
+        emit(w)
+    emit(B(here(), 0x127a2fc))
+    fs_put(0x127a2f8, [B(0x127a2f8, start)], 'map footprint trail: its viewport and projection at the 720 pane\'s half-height, not the taller frame\'s')
+    # A picture whose texture is projected from the screen fitted to the layout's size (the layout library's projection texture coordinates, main+0x2deb0: the size
+    # from the layout, +0x28, main+0x2df28; x22 = the pane's global matrix, x3 = its size) maps the layout file's 1280x720 onto the texture: the menus' blurred
+    # background (a 320x180 copy of the whole screen) on a full-screen pane stretched to the taller screen read rows -0.12..1.12 of it, and its top and bottom 88
+    # units were the edge rows drawn on (Mac, a Master Mode save: the inventory's guide bar over vertical streaks). A pane as tall as the taller screen on it (720 x
+    # the stretch, or a capture made 896 tall) takes the screen's layout height (state +0x50); a 720 one keeps the file's (the map's captures in its cut-out). s16-s18
+    # and x16 are unused there (loaded after)
+    fs_site(0x2df28, '0305452d')
+    start = here(); emit(0x2d450503); emit(ADRP(16, here(), FS_STATE_OFF))
+    for w in (0xbd405a10, 0x1e202208, 0x540001a0, 0xbd405210, 0x1e302020, 0x5400014a,   # ratio on (+0x58); s16 = the layout height (+0x50); the file's shorter
+              0xbd400471, 0xbd4016d2, 0x1e320a31, 0x1e20c231, 0x1e201012, 0x1e322a31,   # s17 = |size.h x global sy| + 2
+              0x1e302220, 0x5400004b, 0x1e204201,                                       # as tall as the screen: s1 = the layout height
+              # a wider screen (the layout width, state +0x6c; 0 otherwise): a pane as wide as the wider screen maps its whole width
+              0xbd406e10, 0x1e302060, 0x5400014a,                                       # s16 = the layout width; the file's narrower (else back)
+              0xbd400071, 0xbd4002d2, 0x1e320a31, 0x1e20c231, 0x1e201012, 0x1e322a31,   # s17 = |size.w x global sx| + 2
+              0x1e302220, 0x5400004b, 0x1e204203):                                      # as wide as the screen: s3 = the layout width
+        emit(w)
+    emit(B(here(), 0x2df2c))
+    fs_put(0x2df28, [B(0x2df28, start)], 'projected texture fitted to the layout: a pane as tall as the taller screen maps its whole height')
+    # The camera rune's photo, and any other copy of the screen into a 16:9 picture (main+0xf759c4, its copy at main+0xf75ba4 through main+0xed81f4: x2 the
+    # picture's viewport, sead::Viewport min +8 / max +0x10; x3 the texture coordinates' scale, uv = 0.5 + (corner / 2 + offset) x scale, the copy shader's
+    # constants +0x60 / +0x58), copies the whole screen: on the taller screen 1.24 times as many rows went into the same 854 x 480 photo and it came out squashed
+    # to 0.8 of its height (Mac, a Master Mode save: the photo matched the same photo at 16:9 only stretched by 1.24). When the picture is about 16:9 (state +0x74)
+    # the vertical scale is divided by k, so it takes the screen's middle 16:9 band, which the widened view makes the same picture as at 16:9 (matched at 1.0
+    # after). x16 and s16-s20 are free at the call
+    fs_site(0xf75ba4, '9489fd97')
+    start = here(); emit(ADRP(16, here(), FS_STATE_OFF))
+    for w in (0xbd405a10, 0x1e202208, 0x54000280,                         # ldr s16,[x16,#0x58] (ratio); fcmp s16,#0; b.eq the call (off)
+              0x2d414851, 0x2d425053, 0x1e313a73, 0x1e323a94, 0x1e341a73, # s19 = the picture's width / height
+              0xbd407614, 0x1e343a73, 0x1e20c273, 0x1e281014, 0x1e342260, 0x5400012a,   # not 16:9 (|s19 - 16/9 (+0x74)| >= 0.125; 854 / 480 is 0.0014 off): the call
+              0xbd400471, 0xbd405e12, 0x1e321a31, 0xbd000471,             # scale y /= k (+0x5c)
+              0xbd400071, 0xbd40f212, 0x1e320a31, 0xbd000071):            # scale x *= (16/9) / ratio on a wider screen (+0xf0; 1 on a taller one): its middle 16:9 band
+        emit(w)
+    emit(B(here(), 0xed81f4))
+    fs_put(0xf75ba4, [B(0xf75ba4, start) | 0x80000000], 'screen copy into a 16:9 picture (camera photo): the screen\'s middle 16:9 band, not the whole taller screen squashed into it')
+    ctx.capabilities.add('SCREEN_ASPECT')
+
+
+STUBS = {'cd57b23fa4bbad65803d9788c01821ee': screen_step}
+
+
 MATCH_STUBS = {'main': [
     {'name': 'render scale',
      'locate': locate_render_scale,
@@ -1003,4 +1538,8 @@ BINDING = [
     {'what': 'render scale', 'now': 'game', 'goal': 'game', 'purpose': 'rendering',
      'why': "these stubs hook the game's dynamic-resolution apply block, anchored structurally on uking_dynamic_resolution_ratio",
      'checked': '1.9.0 matches both render-scale sites structurally (bit-exact with prior 1.9.0 fixed stubs); 1.0.0 fails closed; 0 false positives across 31 non-BotW local Switch mains (also matches BotW Switch 2 Edition)'},
+    {'what': 'screen aspect, HUD and captures', 'now': 'build', 'goal': 'game', 'purpose': 'rendering',
+     'why': "these stubs use the game's render passes, layout methods and vtables",
+     'checked': '40 graphics sites in the 1.9.0 executable',
+     'kept': 'the render sites and vtables have only been verified at their 1.9.0 addresses'},
 ]

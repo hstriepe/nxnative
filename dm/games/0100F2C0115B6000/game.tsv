@@ -14,6 +14,11 @@ ipa	ZeldaTearsOfTheKingdom.ipa
 app_category	public.app-category.adventure-games
 # the virtual gamepad starts in the 3D layout (D-pad, right stick, L3 / R3): the right stick turns the camera
 pad_layout	full
+# patches.py's screen-shape stubs follow a screen wider than 16:9 (Ultrawide 21:9; the HUD's side widgets at the edges) and, since 2026-12-09, one taller (16:10, a MacBook's
+# Match screen: the scene taller with the fovy widened, the HUD and menus in the middle 16:9)
+screen_aspect	wide
+# the pre-rendered movies (Event/Movie/*.webm: memories, Blood Moon) fill the wider picture, stretched; while one plays it is shown whole at 16:9 (measured at 2.37, 2026-12-03)
+movie_fill	on
 
 # ---- Versions ----
 build	v720896	1.4.3	main=277178b7dba1b6d4949a84778d4abc58	subsdk0=f39f4c431234c72eb520cfdd1001bbcf	sdk=574284b40c06cf1821a44857939083be
