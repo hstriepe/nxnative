@@ -48,6 +48,6 @@ What each game needed is in its game note under `dm/games/<title ID>/README.md`.
 
 ## Support
 
-This is a hobby branch, shared as it is, with no promise of support or of updates for new game versions. Please do not report problems with it to upstream: first check whether the same thing happens with upstream's `main`. The license is upstream's [MIT license](../LICENSE).
+This is a hobby branch, shared as it is, with no promise of support or of updates for new game versions. Report problems with wider or taller pictures in [this fork's issues](https://github.com/hstriepe/nxnative/issues), not upstream: name the game and its version, your Mac, the screen's size and the **Aspect ratio** you chose, and say whether it also happens at 16:9. A problem that also happens with upstream's `main` belongs [there](https://github.com/seedds/nxnative/issues). The license is upstream's [MIT license](../LICENSE).
 
 As with upstream, nothing from any game is in this repository. You need your own game files and keys.
