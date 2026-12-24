@@ -107,6 +107,7 @@ class Labels(unittest.TestCase):
         for title in ('Patch design: bind every patch', 'Bring-up: a game', 'A design: of sorts', 'Crash Bandicoot crashes', 'Requests are slow'):
             self.assertEqual(self.names(title), set(), title)
 
+    @unittest.skipUnless((TEMPLATES / 'bug_report.yml').exists(), "this fork has its own issue form (widescreen.yml), not upstream's three")
     def test_forms_have_their_headings(self):
         for form, heading, name in (('bug_report.yml', 'What happened', 'bug'), ('feature_request.yml', 'What is missing', 'enhancement'), ('game_request.yml', 'Survey and what happened', 'new game')):
             self.assertIn(f'label: {heading}\n', (TEMPLATES / form).read_text(encoding='utf-8'))
