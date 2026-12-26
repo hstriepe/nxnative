@@ -46,6 +46,7 @@ static void (*g_merge_sink)(const dm_haptic_state *);   // DM_PAD_MERGE: where p
 static void merge_rumble_to(void (*sink)(const dm_haptic_state *));
 #include "home_quit.h"
 #include "home_quit_mac.h"
+#include "amiibo_pick_mac.h"
 #include "ctrl_prompt.h"
 #include "user_select_mac.h"
 #include "err_dialog_mac.h"
@@ -445,9 +446,11 @@ static int fn_shortcut(NSEvent *e) {
     return (e.modifierFlags & NSEventModifierFlagFunction) && s.length == 1 && [[NSCharacterSet letterCharacterSet] characterIsMember:[s characterAtIndex:0]];
 }
 static ctrl_prompt g_cp; static int g_cp_confirm, g_cp_cancel;   // the controller applet's prompt (front_ctrl_support) and a key pressed in it since its last step
+static amiibo_pick g_ap; static ApCard *g_ap_view;   // the amiibo picker (amiibo_pick.h, below cp_poll): while it is up or settling the game gets no controller or keyboard input
 static int cp_poll(void);
 static void on_key(NSEvent *e, int down) {
     if (!g_in.kbd_on || kbd_hid_active()) return;
+    if (ap_blocks_input(&g_ap)) return;   // the amiibo picker has the keyboard (its keys go to it in the key monitor)
     unsigned short c = e.keyCode;
     if (cp_blocks_input(g_cp.phase)) {   // the prompt has the keyboard: Return or J (A) is done, Escape or K (B) closes it, no key reaches the game
         if (down && g_cp.phase == CP_OPEN) {
@@ -852,7 +855,7 @@ static void merge_rumble_to(void (*sink)(const dm_haptic_state *)) {
     if (!g_merge || g_merge_sink == sink) return;
     g_merge_sink = sink; dm_haptics_apple_set_sink(0, sink);
 }
-static int s2pad_blocked(void) { return !g_in.pad_on || hq_blocks_input(g_hq.phase) || cp_blocks_input(g_cp.phase); }   // no input to the game (pads paused, or the Home / controller prompt up): its Joy-Con states are not sent (pad_switch2_apple.m)
+static int s2pad_blocked(void) { return !g_in.pad_on || hq_blocks_input(g_hq.phase) || cp_blocks_input(g_cp.phase) || ap_blocks_input(&g_ap); }   // no input to the game (pads paused, or the Home / controller prompt up): its Joy-Con states are not sent (pad_switch2_apple.m)
 static void s2pad_read(s2_pad *d) {
     if (!g_in.pad_on) return;
     hq_poll();   // Home and the prompt's A and B come from these pads too
@@ -1081,6 +1084,7 @@ static void cp_show(void) {   // the card, built again when its count or its don
 }
 // One step of the prompt (a button, a key, a controller joining, coming or going); returns whether it keeps the game's input
 static int cp_poll(void) {
+    if (ap_blocks_input(&g_ap)) return 1;   // the amiibo picker has the controllers (its timer reads them, ap_tick)
     if (g_cp.phase == CP_IDLE) return 0;
     int a, b, joined = dm_players_reported(); cp_buttons(&a, &b);
     int confirm = g_cp_confirm, cancel = g_cp_cancel; g_cp_confirm = g_cp_cancel = 0;
@@ -1110,6 +1114,130 @@ int front_ctrl_support(int min, int max) {
     });
     dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
     return g_cp_ok;
+}
+// The amiibo picker (amiibo_pick.h, amiibo_pick_mac.h): offered over the game when it starts searching with nothing on the reader, once per run of searches (ap_search_start, DM_AMIIBO_POPUP_GAP) (hle_sdk16.c front_amiibo_scan; DM_AMIIBO_POPUP=0:
+// only from Amiibo › Scan Amiibo…), closed when it stops. A, B, Y, up / down and L / R on any controller, as the game gets them (GameController's by position through dm_pad_face,
+// a Nintendo pad by its labels: unlike the Home prompt, the A that confirms in the game scans here; the others' Switch buttons), the arrows, Page Up / Down, Return and Escape, typing into its search field, the mouse. The pick goes to hle_amiibo.c dm_amiibo_scan_id (the game's image of that amiibo onto the reader); the last six picked are kept
+// in the app's defaults (DMAmiiboRecent) and listed first
+int dm_amiibo_scan_id(uint64_t id); int dm_amiibo_searching(void); const char *dm_amiibo_table(void);   // hle_amiibo.c, hle_sdk16.c
+static NSTimer *g_ap_timer; static int g_ap_loaded;
+static int ap_load_table(void) {
+    if (g_ap_loaded) return g_ap.n > 0;
+    g_ap_loaded = 1;
+    const char *path = dm_amiibo_table(); FILE *f = path ? fopen(path, "r") : NULL;
+    if (!f) { LOG("front end: no amiibo table in this app (dm/amiibo.tsv): no amiibo picker"); return 0; }
+    ap_load(&g_ap, f); fclose(f);
+    for (NSString *s in [NSUserDefaults.standardUserDefaults stringArrayForKey:@"DMAmiiboRecent"]) { uint64_t id = amiibo_parse_id(s.UTF8String); if (id && g_ap.nrecent < AP_RECENT) g_ap.recent[g_ap.nrecent++] = id; }
+    LOG("front end: amiibo table: %d amiibo, %d of this game's", g_ap.n, g_ap.ngame);
+    return g_ap.n > 0;
+}
+static unsigned ap_mask(uint64_t m, int32_t ly) {   // a Switch button mask and left stick (dm_input.h) as the picker's buttons
+    unsigned b = 0;
+    if (m & DM_BTN_A) b |= AP_A;
+    if (m & DM_BTN_B) b |= AP_B;
+    if (m & DM_BTN_Y) b |= AP_Y;
+    if (m & DM_BTN_L) b |= AP_L;
+    if (m & DM_BTN_R) b |= AP_R;
+    if ((m & DM_BTN_UP) || ly > DM_STICK_MAX / 2) b |= AP_UP;
+    if ((m & DM_BTN_DOWN) || ly < -DM_STICK_MAX / 2) b |= AP_DOWN;
+    return b;
+}
+static unsigned ap_buttons(GCController **first) {
+    unsigned b = 0;
+    for (GCController *c in GCController.controllers) {
+        GCExtendedGamepad *g = c.extendedGamepad; if (!g || pad_gc_unread(c)) continue;
+        if (first && !*first) *first = c;
+        b |= ap_mask(dm_pad_face(g), 0);   // A, B and Y as the game gets them (by position, a Nintendo pad by its labels): the A that confirms in the game scans here
+        if (g.leftShoulder.isPressed) b |= AP_L;
+        if (g.rightShoulder.isPressed) b |= AP_R;
+        if (g.dpad.up.isPressed || g.leftThumbstick.yAxis.value > 0.5f) b |= AP_UP;
+        if (g.dpad.down.isPressed || g.leftThumbstick.yAxis.value < -0.5f) b |= AP_DOWN;
+    }
+    int32_t s[4];
+    for (hid_pad *d = g_hidpads; d; d = d->next) { int full = hidpad_full(d); if (full) b |= ap_mask(d->pro_m, d->pro_s[1]); else { pad_hid_sticks(&d->st, s); b |= ap_mask(pad_hid_buttons(&d->st), s[1]); } }
+    for (gip_pad *d = g_gippads; d; d = d->next) b |= ap_mask(d->st.buttons, d->st.s[1]);
+    for (s2_pad *d = dm_switch2_pads(); d; d = d->next) { uint64_t m; if (s2_pad_input(&d->st, &m, s)) b |= ap_mask(m, s[1]); }
+    for (jc1_pad *d = g_jc1_pads; d; d = d->next) { uint64_t m; if (jc1_pad_state(d, &m, s)) b |= ap_mask(m, s[1]); }
+    return b;
+}
+static void ap_tick(void);
+static void ap_timer_on(void) { if (!g_ap_timer) g_ap_timer = [NSTimer scheduledTimerWithTimeInterval:1.0 / 60 repeats:YES block:^(NSTimer *t) { (void)t; ap_tick(); }]; }
+// The card goes away; id: the amiibo picked (0: closed without one). The phase is already AP_SETTLE or AP_IDLE (ap_step, ap_close)
+static void ap_done(uint64_t id) {
+    if (!g_ap_view) return;
+    NSView *game = g_ap_view.superview.subviews.firstObject;
+    hq_fade(g_ap_view, 0); g_ap_view = nil;
+    if (game) [g_win makeFirstResponder:game];
+    if (id) {
+        ap_remember(&g_ap, id);
+        NSMutableArray *r = [NSMutableArray array]; char s[19];
+        for (int i = 0; i < g_ap.nrecent; i++) { amiibo_id_str(g_ap.recent[i], s); [r addObject:@(s)]; }
+        [NSUserDefaults.standardUserDefaults setObject:r forKey:@"DMAmiiboRecent"];
+        int k = ap_find(&g_ap, id); amiibo_id_str(id, s);
+        LOG("front end: amiibo picked: %s \"%s\"", s, k >= 0 ? g_ap.e[k].name : "");
+        if (dm_amiibo_scan_id(id) < 0) LOG("front end: %s not scanned: another amiibo is still on the reader (Amiibo › Remove)", s);
+    } else LOG("front end: amiibo picker closed");
+    if (g_ap.phase == AP_IDLE) { [g_ap_timer invalidate]; g_ap_timer = nil; pads_reread(); } else ap_timer_on();   // until the A or B that closed it is let go
+}
+static void ap_tick(void) {
+    if (!g_in.pad_on && g_ap.phase == AP_OPEN) return;   // the controllers are paused (the window is not key): nothing the controllers do is the player's here
+    unsigned b = ap_buttons(NULL);
+    ap_action a = ap_step(&g_ap, CACurrentMediaTime(), b);
+    if (a == AP_MOVED) [g_ap_view syncSelection];
+    else if (a == AP_TOGGLE) { [g_ap_view reload]; LOG("front end: amiibo picker lists %s", g_ap.all ? "every amiibo" : "this game's"); }
+    else if (a == AP_PICK || a == AP_CANCEL) { ap_done(a == AP_PICK ? ap_selected(&g_ap) : 0); return; }
+    if (g_ap.phase == AP_IDLE) { [g_ap_timer invalidate]; g_ap_timer = nil; pads_reread(); }
+}
+static void ap_show(const char *why) {
+    if (g_ap_view || !g_win || !ap_load_table()) return;
+    if (hq_blocks_input(g_hq.phase) || cp_blocks_input(g_cp.phase)) return;   // the Home or controller prompt is up
+    kbd_release();   // nothing the game held stays pressed while the picker has the input (keys, separate keyboards, the mouse)
+    pads_release();
+    GCController *c = nil; unsigned b = ap_buttons(&c);
+    ap_open(&g_ap, b);
+    GCExtendedGamepad *g = c.extendedGamepad; NSView *cv = g_win.contentView;
+    int lab = !g || dm_pad_labelled(c);   // the glyphs of the buttons that are the game's A, B and Y (dm_pad_face): by position, the right one is A
+    GCControllerButtonInput *ga = lab ? g.buttonA : g.buttonB, *gb = lab ? g.buttonB : g.buttonA, *gy = lab ? g.buttonY : g.buttonX;
+    NSString *pics = dm_amiibo_table() ? [@(dm_amiibo_table()).stringByDeletingLastPathComponent stringByAppendingPathComponent:@"amiibo"] : nil;   // pack_app.py: the pictures beside the table
+    g_ap_view = ap_card_view(cv.bounds, &g_ap, @(DM_GAME_NAME), pics, ga.sfSymbolsName, gb.sfSymbolsName, gy.sfSymbolsName);
+    g_ap_view.onPick = ^(uint64_t id) { ap_close(&g_ap); ap_done(id); };
+    [cv addSubview:g_ap_view]; hq_fade(g_ap_view, 1);
+    [g_win makeFirstResponder:g_ap_view.search];
+    ap_timer_on();
+    int listed = 0; for (int r = 0; r < g_ap.nrows; r++) listed += !g_ap.rows[r].header;
+    LOG("front end: amiibo picker open (%s): %d listed", why, listed);
+}
+// The picker's keys: up / down, Page Up / Down, Return scans, Escape closes. 1: taken (the others go to the search field)
+static int ap_key(NSEvent *e) {
+    switch (e.keyCode) {
+    case 126: case 125: if (ap_move(&g_ap, e.keyCode == 126 ? -1 : 1)) [g_ap_view syncSelection]; return 1;
+    case 116: case 121: if (ap_move(&g_ap, e.keyCode == 116 ? -AP_PAGE : AP_PAGE)) [g_ap_view syncSelection]; return 1;
+    case 36: case 76: { uint64_t id = ap_selected(&g_ap); if (id) { ap_close(&g_ap); ap_done(id); } return 1; }
+    case 53: ap_close(&g_ap); ap_done(0); return 1;
+    }
+    return 0;
+}
+// hle_sdk16.c, from a guest thread: the game started searching with nothing on the reader (1) or stopped (0)
+void front_amiibo_scan(int searching) {
+    if (!g_layer) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        static double gap = -1; if (gap < 0) { const char *g = getenv("DM_AMIIBO_POPUP_GAP"); gap = g && *g ? atof(g) : AP_RUN_GAP; if (gap < 0) gap = 0; }
+        double now = CACurrentMediaTime();
+        if (searching) {
+            const char *e = getenv("DM_AMIIBO_POPUP"); if (e && !strcmp(e, "0")) return;
+            if (ap_search_start(&g_ap, now, gap)) ap_show("the game searches for an amiibo");
+            else if (g_ap_view) LOG("front end: the game searches again: amiibo picker kept open");
+            else { static int nl; if (nl++ < 8) LOG("front end: the game searches again in the same run (within %.0f s): amiibo picker not offered again (Amiibo › Scan Amiibo… opens it)", gap); }
+        } else {
+            ap_search_stop(&g_ap, now);
+            if (!g_ap_view) return;
+            // not at once: a game that starts searching again within the grace keeps the card (ap_close_due)
+            static double grace = -1; if (grace < 0) { const char *g = getenv("DM_AMIIBO_POPUP_GRACE"); grace = g && *g ? atof(g) : AP_STOP_GRACE; if (grace < 0) grace = 0; }
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(grace * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                if (g_ap_view && ap_close_due(&g_ap, CACurrentMediaTime(), grace * 0.999)) { LOG("front end: the game stopped searching: amiibo picker closed"); ap_close(&g_ap); ap_done(0); }
+            });
+        }
+    });
 }
 static int kbd_slot_of(const void *owner) { return g_merge ? 0 : pad_slot_of(&g_slots, owner); }
 static int kbd_slot_join(const void *owner, const char *name) {
@@ -1611,8 +1739,11 @@ static DmCheatsPanel *g_cheats_panel;   // created on the first Show Cheats Wind
 @implementation DmAmiiboMenuDelegate
 - (void)menuNeedsUpdate:(NSMenu *)menu {
     [menu removeAllItems];
-    NSMenuItem *scan = [menu addItemWithTitle:@"Scan Amiibo…" action:@selector(scanAmiibo:) keyEquivalent:@"a"];
-    scan.target = self; scan.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+    // Scan Amiibo… (⇧⌘A): the picker over the game (amiibo made from their ID, the game's own first); Scan Amiibo Dump… (⌥⇧⌘A): a .bin of the player's own
+    NSMenuItem *pick = [menu addItemWithTitle:@"Scan Amiibo…" action:@selector(pickAmiibo:) keyEquivalent:@"a"];
+    pick.target = self; pick.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift; pick.enabled = !g_ap_view && ap_load_table();
+    NSMenuItem *scan = [menu addItemWithTitle:@"Scan Amiibo Dump…" action:@selector(scanAmiibo:) keyEquivalent:@"a"];
+    scan.target = self; scan.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagOption;
     char name[128]; int have = dm_amiibo_name(name, sizeof name);
     NSMenuItem *rm = [menu addItemWithTitle:have ? [NSString stringWithFormat:@"Remove %@", @(name)] : @"No amiibo on the reader" action:have ? @selector(removeAmiibo:) : nil keyEquivalent:@""];
     rm.target = self; rm.enabled = have != 0;
@@ -1633,6 +1764,7 @@ static DmCheatsPanel *g_cheats_panel;   // created on the first Show Cheats Wind
     }];
 }
 - (void)removeAmiibo:(NSMenuItem *)it { (void)it; dm_amiibo_remove(); }
+- (void)pickAmiibo:(NSMenuItem *)it { (void)it; ap_show("Amiibo › Scan Amiibo…"); }
 @end
 static DmAmiiboMenuDelegate *g_amiibo_menu;
 static DmCheatsMenuDelegate *g_cheats_menu;   // NSMenu keeps its delegate unretained
@@ -2709,6 +2841,7 @@ void front_run(void (*guest)(void)) {
             }
             if (e.type == NSEventTypeKeyDown && (e.modifierFlags & NSEventModifierFlagCommand)) return e;   // ⌘ shortcuts go to the menu; a key released while ⌘ is held still reaches the game, or it would stay pressed
             if (e.type == NSEventTypeKeyDown && fn_shortcut(e)) return e;   // fn (Globe) + a letter is the system's (fn+F full screen, GitHub issue #873), not the game's F
+            if (g_ap_view) return e.type == NSEventTypeKeyDown && ap_key(e) ? nil : e;   // the amiibo picker: its keys, the rest typed into its search field
             if (!e.isARepeat) on_key(e, e.type == NSEventTypeKeyDown);
             return nil;   // Swallow it to avoid the system beep
         }];

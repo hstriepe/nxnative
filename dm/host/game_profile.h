@@ -37,6 +37,8 @@ typedef struct {
     const char *args;
     const char *env;
     const char *launch_param;
+    int amiibo_fresh_uid;
+    int amiibo_wolf_hearts;
     int mem_39bit;
     uint64_t stdalloc_cap;
     uint64_t snowdrop_large;
@@ -132,6 +134,8 @@ __attribute__((weak)) void dm_game_set_override(const dm_game_t *g) { (void)g; }
 #define DM_GAME_ARGS                (dm_game_cur()->args)
 #define DM_GAME_ENV                 (dm_game_cur()->env)
 #define DM_GAME_LAUNCH_PARAM        (dm_game_cur()->launch_param)
+#define DM_GAME_AMIIBO_FRESH_UID    (dm_game_cur()->amiibo_fresh_uid)
+#define DM_GAME_AMIIBO_WOLF_HEARTS  (dm_game_cur()->amiibo_wolf_hearts)
 #define DM_GAME_MEM_39BIT           (dm_game_cur()->mem_39bit)
 #define DM_GAME_STDALLOC_CAP        (dm_game_cur()->stdalloc_cap)
 #define DM_GAME_SNOWDROP_LARGE      (dm_game_cur()->snowdrop_large)

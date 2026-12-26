@@ -121,6 +121,8 @@ static void apply_kv(dm_game_t *g, const char *k, const char *v, const char *v2)
     else if (!strcmp(k, "args")) g->args = prof_dup(v);
     else if (!strcmp(k, "env")) g->env = prof_dup(v);
     else if (!strcmp(k, "launch_param")) g->launch_param = prof_dup(v);
+    else if (!strcmp(k, "amiibo_fresh_uid") && parse_int(v, &iv)) g->amiibo_fresh_uid = iv;
+    else if (!strcmp(k, "amiibo_wolf_hearts") && parse_int(v, &iv)) g->amiibo_wolf_hearts = iv;
     else if (!strcmp(k, "mem_39bit") && parse_int(v, &iv)) g->mem_39bit = iv;
     else if (!strcmp(k, "stdalloc_cap") && parse_u64(v, &u)) g->stdalloc_cap = u;
     else if (!strcmp(k, "snowdrop_large") && parse_u64(v, &u)) g->snowdrop_large = u;

@@ -209,6 +209,7 @@ def profile_tsv_one(g, program=0):
         ('DM_GAME_MEM_STACK', 'mem_stack'), ('DM_GAME_APP_POOL', 'app_pool'),
         ('DM_GAME_MEM_USED', 'mem_used'), ('DM_GAME_SYS_RESOURCE', 'sys_resource'),
         ('DM_GAME_ARGS', 'args'), ('DM_GAME_ENV', 'env'), ('DM_GAME_LAUNCH_PARAM', 'launch_param'),
+        ('DM_GAME_AMIIBO_FRESH_UID', 'amiibo_fresh_uid'), ('DM_GAME_AMIIBO_WOLF_HEARTS', 'amiibo_wolf_hearts'),
         ('DM_GAME_MEM_39BIT', 'mem_39bit'), ('DM_GAME_STDALLOC_CAP', 'stdalloc_cap'),
         ('DM_GAME_SNOWDROP_LARGE', 'snowdrop_large'), ('DM_GAME_SNOWDROP_512K', 'snowdrop_512k'),
         ('DM_GAME_SNOWDROP_64K', 'snowdrop_64k'), ('DM_GAME_PRESENT_DISPLAY', 'present_display'),
@@ -286,6 +287,10 @@ def header_one(g):
     if ft not in ('0', '30', '60'): sys.exit(f'{g.id}: fps_target must be 0, 30 or 60: {ft}')
     fm = g.get('fps_max', '60')   # the highest rate fps_target and the player's Frame rate may take: 120 only for a game checked at that speed (hle_nvn.c fps_high)
     if fm not in ('60', '120'): sys.exit(f'{g.id}: fps_max must be 60 or 120: {fm}')
+    afu = g.get('amiibo_fresh_uid', 'off')   # a new UID for a picked amiibo at every scan (hle_amiibo.c; DM_AMIIBO_FRESH_UID): a game that allows each figure once a day (by its UID) takes it again
+    if afu not in ('on', 'off'): sys.exit(f'{g.id}: amiibo_fresh_uid must be on or off: {afu}')
+    awh = g.get('amiibo_wolf_hearts', '0')   # Breath of the Wild: Wolf Link's hearts, written as Twilight Princess HD's data on the Wolf Link amiibo (hle_amiibo.c; DM_AMIIBO_WOLF_HEARTS): 0 = none written, 3 to 20
+    if not (awh == '0' or (awh.isdigit() and 3 <= int(awh) <= 20)): sys.exit(f'{g.id}: amiibo_wolf_hearts must be 0 or 3 to 20: {awh}')
     fh = g.get('fps_hold', 'on')   # whether the frame step may hold a frame longer than the cap's vsyncs when frames come late (hle_nvn.c fstep_tick): on / off
     if fh not in ('on', 'off'): sys.exit(f'{g.id}: fps_hold must be on or off: {fh}')
     utp = g.get('ue_texture_pool', '0')   # Unreal's r.Streaming.PoolSize in MB, raised to this on the Mac (hle_uecvar.c; DM_UE_TEXTURE_POOL overrides, and turns it on for iOS): 0 = the game's own pool
@@ -387,6 +392,7 @@ def header_one(g):
          f'#define DM_GAME_SHADER_KEY_SKIP_OFF {sko:#x}', f'#define DM_GAME_SHADER_KEY_SKIP_LEN {skl:#x}',
          f'#define DM_GAME_INVALIDATE_WAIT {int(iw == "on")}',
          f'#define DM_GAME_UPSCALER_KEYS {q(",".join(ups))}', f'#define DM_GAME_UPSCALER_N {len(ups)}',
+         f'#define DM_GAME_AMIIBO_FRESH_UID {int(afu == "on")}', f'#define DM_GAME_AMIIBO_WOLF_HEARTS {int(awh)}',
          *([f'#define DM_GAME_NVN_API_MAJOR {api.split(".")[0]}', f'#define DM_GAME_NVN_API_MINOR {api.split(".")[1]}'] if g.get('device_api', '') else []),   # without the key: by the SDK version (hle_nvn.c nvn_api)
          '']
     return '\n'.join(L)

@@ -2,6 +2,7 @@
 # and a profile without them generates its header cleanly; the game's upscaler shaders (the launcher's Game's upscaler) are the compute shaders its shader map found in an NDSR pack, under any name or container
 from pathlib import Path
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -326,6 +327,26 @@ class RuntimeProfileTsv(unittest.TestCase):
                                 env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
             self.assertEqual(r2.returncode, 0, r2.stderr)
             self.assertEqual(out.stat().st_mtime_ns, mtime)
+
+    def test_every_profile_macro_reaches_the_host_at_run_time(self):
+        """The host reads its profile from game_profile.tsv, so a macro game.py writes only into the header is a setting the host never gets."""
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / ID).mkdir(); (Path(d) / ID / 'game.tsv').write_text(TSV)
+            out = Path(d) / 'game_profile.h'
+            r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(out)], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            tsv = Path(d) / 'game_profile.tsv'
+            r = subprocess.run([sys.executable, str(GAME), 'profile', ID, str(tsv)], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            macros = set(re.findall(r'^#define DM_GAME_(\w+) ', out.read_text(), re.M)) - {'MODULES', 'NMOD', 'BUILD_MODULES', 'DISPLAY_VERSIONS'}   # lists, with rows of their own
+            rows = {line.split('\t')[0] for line in tsv.read_text().splitlines()}
+        host = GAME.parents[1] / 'host'
+        read = set(re.findall(r'!strcmp\(k, "(\w+)"\)', (host / 'game_profile.c').read_text()))
+        defined = set(re.findall(r'^#define DM_GAME_(\w+) +\(dm_game_cur', (host / 'game_profile.h').read_text(), re.M))
+        self.assertGreater(len(macros), 20)
+        self.assertEqual({m for m in macros if m.lower() not in rows}, set(), 'missing from profile_tsv_one (game.py)')
+        self.assertEqual({m for m in macros if m.lower() not in read}, set(), 'not read by game_profile.c')
+        self.assertEqual({m for m in macros if m not in defined}, set(), 'no macro in game_profile.h')
 
 
 if __name__ == '__main__':

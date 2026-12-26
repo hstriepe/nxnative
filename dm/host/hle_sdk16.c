@@ -429,11 +429,15 @@ HLE_FORCE("_ZN2nn3nfp11ListDevicesEPNS0_12DeviceHandleEPii", "NFC device list: o
     return RES_OK;
 }
 HLE_FORCE("_ZN2nn3nfp9GetNpadIdEPjRKNS0_12DeviceHandleE", "controller the NFC device is on: the one connected now", Result, h_nfp_NpadId, uint32_t *out, const NfpDeviceHandle *h) { (void)h; *out = hle_hid_connected_npad(); return RES_OK; }
+// The front end's amiibo picker (front_mac.m): told when the game starts searching with nothing on the reader (1) and when it stops (0). Weak: none does nothing
+__attribute__((weak)) void front_amiibo_scan(int searching) { (void)searching; }
+int dm_amiibo_searching(void) { pthread_mutex_lock(&g_nfp_mu); int s = g_nfp_state == NFP_STATE_SEARCH; pthread_mutex_unlock(&g_nfp_mu); return s; }
 HLE_FORCE("_ZN2nn3nfp14StartDetectionERKNS0_12DeviceHandleE", "start tag detection: finds the scanned amiibo, if one is on the reader", Result, h_nfp_Start, const NfpDeviceHandle *h) { (void)h;
-    uint64_t ev = 0;
+    uint64_t ev = 0; int found = 0;
     pthread_mutex_lock(&g_nfp_mu);
     g_nfp_state = NFP_STATE_SEARCH; g_tag.area_open = 0; g_tag.lift_ns = 0; g_tag.gen++;
-    if (g_tag.present) { g_nfp_state = NFP_STATE_FOUND; ev = g_nfp_ev_on; LOG("nfp: amiibo %s found by the game", g_tag.name); }
+    if (g_tag.present) { g_nfp_state = NFP_STATE_FOUND; ev = g_nfp_ev_on; found = 1; LOG("nfp: amiibo %s found by the game", g_tag.name); }
+    if (!found) { LOG("nfp: the game searches for an amiibo"); front_amiibo_scan(1); }
     pthread_mutex_unlock(&g_nfp_mu);
     if (ev) hle_signal_system_event_binding(ev);
     return RES_OK;
@@ -443,7 +447,7 @@ HLE_FORCE("_ZN2nn3nfp13StopDetectionERKNS0_12DeviceHandleE", "stop tag detection
     pthread_mutex_lock(&g_nfp_mu);
     if (g_nfp_state >= NFP_STATE_FOUND && g_tag.present) g_tag.present = 0;
     g_nfp_state = NFP_STATE_INIT; g_tag.area_open = 0; g_tag.area_dirty = 0; g_tag.lift_ns = 0; g_tag.gen++;
-    pthread_mutex_unlock(&g_nfp_mu); return RES_OK;
+    pthread_mutex_unlock(&g_nfp_mu); front_amiibo_scan(0); return RES_OK;
 }
 HLE_FORCE("_ZN2nn3nfp14GetDeviceStateERKNS0_12DeviceHandleE", "device state: initialized / searching / tag found / removed / mounted", int, h_nfp_State, const NfpDeviceHandle *h) { (void)h;
     pthread_mutex_lock(&g_nfp_mu);
@@ -513,6 +517,7 @@ HLE_FORCE("_ZN2nn3nfp8FinalizeEv", "amiibo library finalize: resets device state
     g_nfp_state = NFP_STATE_INIT; g_tag.area_open = 0; g_tag.area_dirty = 0; g_tag.lift_ns = 0; g_tag.gen++;
     g_nfp_ev_on = 0; g_nfp_ev_off = 0;
     pthread_mutex_unlock(&g_nfp_mu);
+    front_amiibo_scan(0);
 }
 HLE_FORCE("_ZN2nn3nfp5FlushERKNS0_12DeviceHandleE", "flush: the application area goes to its file", Result, h_nfp_Flush, const NfpDeviceHandle *h) { (void)h;
     Result r = nfp_need("Flush", 1); if (r) return r;

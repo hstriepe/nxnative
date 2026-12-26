@@ -10,6 +10,7 @@
 #   shown     always; DM_GAME_<NAME>!=<value> or ==<value>; fixups:<KEY>: main's rewriter table has that key (a stub in the game's build, patch_nso.py); languages>1 (more than one to pick, so also when the control data lists none); gfxapi:<API>: the packer's GFXAPI;
 #             mac-mic: a Mac app whose modules import a supported audio input open (polling or event-based InputStream, or legacy AudioIn);
 #             vi-hdr: main or an NRO imports nn::vi::QueryDisplayHdrStatus, as loader.c dm_game_imports reads them (the game can render HDR itself; HDR's Game's HDR is listed only with it);
+#             nfp: main or an NRO imports nn::nfp::StartDetection (the game scans amiibo; the amiibo picker, hle_amiibo.c);
 #             vi-res: main or an NRO imports nn::vi::QueryDisplayBufferMaxResolution, or nn::vi::ListDisplays / nn::oe::GetDefaultDisplayResolution on a Switch 2 SDK (spec: Ounce in sdk / subsdk*, as loader.c dm_sdk_ounce reads them);
 #             platform:<ios | mac>: the app's platform (SETTINGS_PLATFORM, ios when unset), for a switch only that platform's front end reads
 #   section   Game, Controls or Performance: a heading on the single settings screen. Rows appear in table order within each section
@@ -50,6 +51,9 @@ DM_PAD_BACKGROUND	toggle	-	0	platform:mac	Controls	Controllers in the background
 DM_STICK_DEADZONE_L	choice	default=Default,0=Off,5=5%,10=10%,15=15%,20=20%,25=25%,30=30%,40=40%,50=50%	default	always	Controls	Left stick dead zone
 DM_STICK_DEADZONE_R	choice	default=Default,0=Off,5=5%,10=10%,15=15%,20=20%,25=25%,30=30%,40=40%,50=50%	default	always	Controls	Right stick dead zone
 DM_SW2	toggle	-	0	always	Controls	Switch 2 controllers	Plays Joy-Con 2 and Pro Controller 2 over Bluetooth: hold Sync on one during the game to pair it (on iPhone and iPad, after each start). The system asks once for Bluetooth access.
+DM_AMIIBO_POPUP	toggle	-	1	platform:mac&nfp	Controls	amiibo picker	Shows your amiibo over the game when it asks for one. Off: Amiibo › Scan Amiibo… only.
+DM_AMIIBO_FRESH_UID	toggle	-	DM_GAME_AMIIBO_FRESH_UID	platform:mac&nfp	Controls	amiibo any number of times	Each scan of a picked amiibo is a figure the game has not seen today, so one it allows once a day (Wolf Link, the Guardian) works again.
+DM_AMIIBO_WOLF_HEARTS	choice	3=3 hearts,8=8 hearts,12=12 hearts,16=16 hearts,20=20 hearts	DM_GAME_AMIIBO_WOLF_HEARTS	DM_GAME_AMIIBO_WOLF_HEARTS!=0	Controls	Wolf Link's hearts	As Twilight Princess HD's Cave of Shadows would leave them on the amiibo.
 DM_NETWORK	toggle	lan/off	0	always	Controls	LAN play	Finds other players on the same Wi-Fi. For Ethernet, enter peer addresses. The system asks for local network access when this is turned on. If a player does not appear, add their address.	level=basic
 DM_MIC	toggle	-	0	mac-mic	Controls	Microphone	Lets the game hear your microphone. macOS asks for access when you launch with this enabled.	level=basic
 DM_MIC_GAIN	range	1:8:0.5	1	mac-mic	Controls	Microphone gain		needs=DM_MIC=1

@@ -1,5 +1,7 @@
 # nxnative
 
+> **This is the `amiibo` branch of a fork.** It adds a list to pick amiibo from, without a figure or a dump, to the Mac apps of [seedds/nxnative](https://github.com/seedds/nxnative). What it does and how to use it: [docs/amiibo.md](docs/amiibo.md). The rest of this page is upstream's; where it clones the repository, use `git clone -b amiibo https://github.com/hstriepe/nxnative.git` instead.
+
 Play your own Nintendo Switch and Switch 2 games natively on Apple silicon Macs, iPhone and iPad. One script packs your game into a Mac app or an unsigned IPA that you sideload.
 
 It is not an emulator: the game's own code runs directly on the Apple chip, with Switch graphics rebuilt on Metal. Nothing from any game is in this repository, and the project is not affiliated with Nintendo or any game publisher.

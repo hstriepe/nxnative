@@ -3,7 +3,7 @@
 # dm/mac/Launcher.swift, and the iOS launcher's model and rows) as CFBundleExecutable, the Mac host beside it,
 # and in Contents/Resources and Contents/PlugIns what the IPA carries (dm/ios/tools/build_ipa.sh): romfs.img (the RomFS image), control.nacp (the game's control data, handed to the host as DM_CONTROL_NACP), msl/<b-chain.img | vk | gl> (the Mac shader libraries, named as in the IPA),
 # aoc/<index>/ (DLC), pso/ (an NVN game's pipeline archive made offline for this Mac's GPU, dm/gfx/tools/pso_offline.py: the launcher hands it to the host as DM_PSO_BUNDLE),
-# and dm/ (the rewritten modules and their rewriter tables, nro.tsv, the profile's shader_map.tsv / pso_manifest.tsv / c1_full.tsv / cb_extent.tsv / shader_pairs.tsv / pso_pairs.tsv, font/, env.txt,
+# and dm/ (the rewritten modules and their rewriter tables, nro.tsv, amiibo.tsv (the amiibo the host's picker offers, dm/tools/amiibo_table.py), the profile's shader_map.tsv / pso_manifest.tsv / c1_full.tsv / cb_extent.tsv / shader_pairs.tsv / pso_pairs.tsv, font/, env.txt,
 # launcher.json: the game's launcher settings, dm/games/settings.py, which the settings window and Mac front ends show),
 # plus AppIcon.icns from the game's icon (sips, iconutil) and the Info.plist keys the launcher reads (DMTitleID, DMRomfsMarker, DMLanguage).
 # romfs.img, msl, aoc, pso and romfs_programs sit directly in signed data bundles under Contents/PlugIns (see Data bundles below), with no symlinks in Contents/Resources, so a pack that changes only the host signs in a second and apps stay intact on SMB shares.
@@ -24,6 +24,7 @@ import nso_syms
 import romfs as rfs
 import shader_lib
 import vol_space   # the space a build may write, with what APFS frees on demand
+import amiibo_table   # dm/amiibo.tsv: the amiibo the host's picker offers (dm/host/hle_amiibo.c)
 MODULE_FILES = ('*.bin', '*.tr.idx', '*.fixups.tsv', '*.gates.tsv', '*.cuts.tsv', '*.obs.tsv', '*.changed.tsv', '*.exefs.tsv', 'nro.tsv')   # what the host reads from the module folder: ARM64 (*.patched.bin + tables; build_ipa.sh copies the same tables but changed.tsv: the iPhone's cheats never write code) or ARM32 (*.bin, *.tr.bin, *.tr.idx, *.fixups.tsv)
 ARM32_MODULE_EXTS = ('bin', 'tr.bin', 'tr.idx', 'fixups.tsv')   # arm32_xlate outputs required by loader.c map_image32
 MSL_FILES = ('*.metallib', '*.json', '*.tsv')   # what the host reads from msl/ (not the Mac build's .metal sources or _b_build.json); an NVN game's b-<chain> goes in as one file of them (shader_lib.py)
@@ -617,6 +618,13 @@ def pack(a):
         if pairs: shutil.copyfile(pairs, dm / 'pso_pairs.tsv')   # the split's copy, for a profile without the table
         if fonts: copy(fonts, dm / 'font', False)
         if a.env_file: shutil.copyfile(a.env_file, dm / 'env.txt')
+        if amiibo_table.TABLE.is_file():   # every amiibo, those this game uses marked (amiibo_table.py; dm/games/amiibo_presets.tsv changes a game's list)
+            text, own = amiibo_table.for_title(a.title_id)
+            (dm / 'amiibo.tsv').write_text(text); step(f'amiibo table: {own} amiibo of this game')
+            pics = os.environ.get('AMIIBO_IMAGES')   # AmiiboAPI's pictures (amiibo_table.py): small copies in dm/amiibo/, cloned from their cache when the volume allows
+            if pics and Path(pics).is_dir():
+                thumbs = amiibo_table.thumbnails(pics, [r[0] for r in amiibo_table.read_table()])
+                (dm / 'amiibo').mkdir(); copy(thumbs, dm / 'amiibo', bool(thumbs) and can_clone(thumbs[0], dm / 'amiibo')); step(f'amiibo pictures: {len(thumbs)}')
         if a.settings: shutil.copyfile(a.settings, dm / 'launcher.json')
         if a.control_nacp: shutil.copyfile(a.control_nacp, res / 'control.nacp')
         msl_name = a.msl_name or shader_lib.name_of(msl)

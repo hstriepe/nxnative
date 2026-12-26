@@ -85,6 +85,12 @@ To take a screenshot, press **Capture** (**Share** on an Xbox or PlayStation con
 
 **Window › Keep on Top** keeps the game window above other apps' windows for the current session while still allowing fullscreen ([Keep the game window on top](settings.md#keep-the-game-window-on-top), `DM_WINDOW_TOP=1`).
 
+### amiibo (Mac)
+
+A game's amiibo work without a figure. When the game asks you to touch an amiibo, a card over the game lists the amiibo this game uses, grouped by series, the last ones you picked first. Up and down choose (the D-pad or the left stick; L and R a page), the game's A scans the amiibo, B closes the card, Y lists every amiibo instead; the keyboard (arrows, Return, Escape, and typing to search) and the mouse work too. The game sees the amiibo as if you laid it on the controller. The card opens by itself once each time the game starts asking: a game that keeps asking, or asks again within 10 seconds (Animal Crossing's photo studio, while you arrange the figures), does not get it again, so it does not take the controller from you. Closed without a pick, or for another amiibo, **Amiibo › Scan Amiibo…** (⇧⌘A) opens the card again; **Scan Amiibo Dump…** (⌥⇧⌘A) takes a dump of your own figure (a raw `.bin`) instead. [amiibo picker](settings.md#amiibo-picker) off (`DM_AMIIBO_POPUP=0`) leaves only the menu.
+
+An amiibo from the card is made from its ID alone (no figure, no dump), once for each game: an image `<name> [<ID>].bin` in an `amiibo` folder beside that game's save, with its own serial number, so what one game writes to an amiibo never reaches another. The game's list comes with the app, pictures only when you [name a folder of them](amiibo.md#pictures); amiibo the game does not list are under Y.
+
 ### Switch 2 controllers (Mac)
 
 Joy-Con 2 and the Pro Controller 2 do not appear in macOS's Bluetooth settings: they speak Nintendo's own Bluetooth LE protocol. Turn on **Switch 2 controllers** in the game's settings window ([Switch 2 controllers](settings.md#switch-2-controllers)), then:

@@ -184,6 +184,18 @@ Mac only, off by default: when the game window is no longer in front (you click 
 
 **Off** by default. On, the game takes Joy-Con 2 and Pro Controller 2 over Bluetooth: hold the small Sync button on one during the game, until its player lights sweep, to pair it. On the Mac it pairs with this Mac, and after that a press of any of its buttons connects it ([Switch 2 controllers](playing.md#switch-2-controllers-mac)); macOS asks for Bluetooth access the first time, and again after the app is packed again. On iPhone and iPad it is used without pairing, so hold Sync again after each start of the game ([on iPhone and iPad](playing.md#switch-2-controllers-iphone-and-ipad)); iOS asks for Bluetooth access the first time. In an `env.txt`: `DM_SW2=1`.
 
+### amiibo picker
+
+Mac, for a game that uses amiibo. **On** by default: when the game asks for an amiibo, a card over the game offers yours to scan ([amiibo](playing.md#amiibo-mac)). It opens by itself once per run of the game's requests: not again while the game keeps searching, nor when it searches again within 10 seconds of stopping (`DM_AMIIBO_POPUP_GAP=<seconds>`). Off, the card opens only from **Amiibo › Scan Amiibo…** (⇧⌘A). In an `env.txt`: `DM_AMIIBO_POPUP=0`.
+
+### amiibo any number of times
+
+Mac, for a game that uses amiibo. **On** by default for Breath of the Wild, off for the others. A game such as Breath of the Wild takes each amiibo once a day and remembers it by the figure's serial number (its UID); on, a picked amiibo gets a new UID before each scan, so the game takes it again: the Guardian's items, Wolf Link after he fell. What the game wrote on the figure goes with it. In an `env.txt`: `DM_AMIIBO_FRESH_UID=1`.
+
+### Wolf Link's hearts
+
+Breath of the Wild. **16 hearts** by default (3, 8, 12, 16 or 20). Wolf Link comes with the hearts Twilight Princess HD's Cave of Shadows left on his amiibo; a picked amiibo has none, so he had 3. The app writes that data with the hearts chosen here. In an `env.txt`: `DM_AMIIBO_WOLF_HEARTS=20` (`0` writes none).
+
 ## Performance
 
 These settings change how the app hands frames to the screen and how it prepares the GPU's work. The game's tested defaults are a good start; change them when a game stutters, runs hot, or you want less latency.

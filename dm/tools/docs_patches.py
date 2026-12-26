@@ -98,6 +98,8 @@ SWITCH_BINDING = [
     ('present_interval', '', {'what': 'one frame per display tick', 'now': 'game', 'goal': 'game', 'purpose': 'frame rate', 'why': 'right only for games whose logic does not count frames'}),
     ('fps_hold', '', {'what': 'no frame held past the cap', 'now': 'game', 'goal': 'game', 'purpose': 'frame rate', 'why': "the game's pacing"}),
     ('fps_target', '', {'what': 'frame rate target', 'now': 'game', 'goal': 'game', 'purpose': 'frame rate', 'why': 'a choice per game'}),
+    ('amiibo_fresh_uid', '', {'what': 'a new UID for a picked amiibo at every scan', 'now': 'game', 'goal': 'game', 'purpose': 'runtime', 'why': "a game that allows each figure once a day, by its UID (Breath of the Wild's AmiiboTouchHistory, WolfLink_TodayFirstDetectedUID), takes it again; the player's choice"}),
+    ('amiibo_wolf_hearts', '', {'what': "Wolf Link's hearts from Twilight Princess HD's data on the amiibo", 'now': 'game', 'goal': 'game', 'purpose': 'runtime', 'why': "Breath of the Wild reads them from TPHD's application area (byte 0x12, quarter hearts); a picked amiibo has none, so Wolf Link came with 3"}),
     ('fps_max', '', {'what': '120 fps ceiling', 'now': 'game', 'goal': 'game', 'purpose': 'frame rate', 'why': 'enabled per game only after verifying its speed at 120 against 60 over the same inputs'}),
     ('ue_fps_cvar', '', {'what': "the game's own Unreal frame-limit variable", 'now': 'game', 'goal': 'game', 'purpose': 'frame rate', 'why': "the game's own variable, which its settings apply to t.MaxFPS; the rewriter finds it by name (ue_cvar.py)"}),
     ('perf_mode', '', {'what': 'Boost whatever the operation mode', 'now': 'game', 'goal': 'game', 'purpose': 'runtime', 'why': 'a combination a Switch 1 never reports: a choice per game'}),

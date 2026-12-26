@@ -239,6 +239,7 @@ Before publishing, the fixes were integrated with main's pipeline archive and GP
 
 ## Found on this game
 
+- [Amiibo picked from a list, without a dump](../../../docs/reference/services.md#amiibo-picked-from-a-list-without-a-dump): 1.9.0 (Second Wind mod, headless, 2026-11-29): with Options › amiibo on "Use amiibo", the amiibo rune's search found the picked Link - Archer (the drop; the same figure again: "This amiibo can't be used again today") and Midna & Wolf Link (Wolf Link joins; the game opens Twilight Princess HD's area `1019c800`, absent, so default hearts). The game's list: its 27 Zelda-series amiibo.
 - The VFR matcher checks the global object and time constants after resolving the game's functions. [Frame-step stubs placed by their function](../../../docs/reference/rewriter.md#frame-step-stubs-placed-by-their-function)
 - The host's whole-vsync controller could hold the Great Plateau at 20 or 30 fps on a virtual Mac display. [A virtual display reports every drawable without a presentation time](../../../docs/reference/frame-rate.md#a-virtual-display-reports-every-drawable-without-a-presentation-time)
 

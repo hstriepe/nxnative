@@ -16,6 +16,11 @@ ipa	ZeldaBreathOfTheWild.ipa
 app_category	public.app-category.adventure-games
 # the virtual gamepad starts in the 3D layout (D-pad, right stick, L3 / R3): the right stick turns the camera
 pad_layout	full
+# amiibo (hle_amiibo.c): each figure works once a day, remembered by its UID (AmiiboTouchHistory; Wolf Link's WolfLink_TodayFirstDetectedUID / WolfLink_DiedToday), so a
+# picked amiibo gets a new UID at every scan; Wolf Link's hearts are Twilight Princess HD's on the figure (its application area 0x1019c800, byte 0x12 in quarter hearts,
+# main+0xacd564), which a picked amiibo lacks (3 hearts): the host writes 16 (hstriepe, 2026-12-04; the game allows 3 to 20). Settings: amiibo any number of times, Wolf Link's hearts
+amiibo_fresh_uid	on
+amiibo_wolf_hearts	16
 
 # ---- Graphics ----
 # 60 fps (30 on the Switch): the host decides each frame's step in whole vsyncs and holds the frame that long (rewriter stubs at setWaitVsyncInterval and VFR::updateInterval,

@@ -82,6 +82,8 @@ run: $(B)/t_game_profile $(B)/t_mii $(B)/t_net_eventfd $(B)/t_language $(B)/t_mo
 	$(B)/t_stack_alloc
 	$(B)/t_vi_history $(QUIET)
 	TMPDIR="$(abspath $(B))" $(B)/t_nfc
+	$(B)/t_amiibo_pick
+	$(B)/t_amiibo_pick_mac
 	$(B)/t_motion
 	$(B)/t_motion_apple
 	$(B)/t_pad_apple
@@ -413,6 +415,12 @@ $(B)/t_stack_alloc: t_stack_alloc.c ../hle_stack_alloc.c ../hle_bigstack.c ../hl
 run: $(B)/t_nfc
 $(B)/t_nfc: t_nfc.c ../hle_sdk16.c ../hle.h ../dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-frame-address -I.. $(GINC) -o $@ t_nfc.c
+# The amiibo picker's logic (amiibo_pick.h)
+run: $(B)/t_amiibo_pick
+$(B)/t_amiibo_pick: t_amiibo_pick.c ../amiibo_pick.h ../amiibo.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -o $@ t_amiibo_pick.c
+$(B)/t_amiibo_pick_mac: t_amiibo_pick_mac.m ../amiibo_pick_mac.h ../amiibo_pick.h ../home_quit_mac.h | $(B)
+	$(CLANG) -O1 -g -fobjc-arc -Wall -Werror -Wno-unused-function -I.. -o $@ t_amiibo_pick_mac.m -framework Cocoa -framework QuartzCore
 .PHONY: nfc
 nfc: $(B)/t_nfc
 	TMPDIR="$(abspath $(B))" $(B)/t_nfc
