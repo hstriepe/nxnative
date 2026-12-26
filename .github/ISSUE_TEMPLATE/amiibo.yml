@@ -1,0 +1,49 @@
+name: Problem with the amiibo list
+description: The amiibo card does not open, an amiibo is missing or the game does not accept it (branch amiibo)
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This form is for the `amiibo` branch, Mac apps only.
+        Never attach game files, keys, amiibo dumps or anything extracted from a game. Screenshots and logs are fine.
+  - type: input
+    id: game
+    attributes:
+      label: Game and version
+      placeholder: "Breath of the Wild 1.9.0"
+    validations:
+      required: true
+  - type: input
+    id: amiibo
+    attributes:
+      label: Which amiibo
+      description: Its name and series as the card shows them, or "any".
+      placeholder: "Wolf Link, The Legend of Zelda"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Where in the game, what you did and what you saw. Say whether it happens every time, and whether the card opened.
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac and macOS version
+      placeholder: "M4 Pro, macOS 27.2"
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit you built from
+      description: "`git rev-parse --short HEAD` in your checkout."
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: "Optional. `~/Library/Logs/nxnative/<title ID>.log`, dragged in as a file. It holds your user name in paths."

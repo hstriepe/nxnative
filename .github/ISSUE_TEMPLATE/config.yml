@@ -3,6 +3,9 @@ contact_links:
   - name: How to use this branch, and its known limits
     url: https://github.com/hstriepe/nxnative/blob/widescreen/docs/widescreen.md
     about: Supported games and versions, how to pack a game, and what is still open.
-  - name: Everything that also happens at 16:9
+  - name: How to use the amiibo list
+    url: https://github.com/hstriepe/nxnative/blob/amiibo/docs/amiibo.md
+    about: The amiibo branch, how to pack a game with it, and its limits.
+  - name: Everything that happens with upstream too
     url: https://github.com/seedds/nxnative/issues
     about: Problems that upstream's main has too belong to seedds/nxnative.
